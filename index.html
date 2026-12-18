@@ -4,12 +4,133 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f1ead7">
+<meta name="description" content="Chess but better — normal chess with a few disagreements. Captures pay out tokens, promotion is a wheel, and any piece can be cashed out for pawns.">
 <title>chess but better</title>
-<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="home.css">
 </head>
 <body>
-<canvas id="board" aria-label="Chess board"></canvas>
-<noscript>This board runs on JavaScript.</noscript>
-<script type="module" src="js/main.js"></script>
+
+<header class="masthead">
+  <a class="mark" href="./">chess <em>but better</em></a>
+  <a class="mark-play" href="game.html">Play the board <span aria-hidden="true">→</span></a>
+</header>
+
+<main>
+
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="kicker">A chess game with a few disagreements</p>
+      <h1 class="title">
+        <span class="title-main">Chess</span>
+        <span class="title-sub">but better</span>
+      </h1>
+      <p class="lede">
+        Eight by eight, six kinds of pieces, the usual laws of motion. Then you make a capture,
+        and the board starts keeping receipts.
+      </p>
+      <div class="cta">
+        <a class="btn btn-solid" href="game.html">Play</a>
+        <a class="btn btn-ghost" href="#rules">How it works</a>
+      </div>
+      <p class="hint">No account, no install, no engine. Two players, one tab.</p>
+    </div>
+
+    <div class="hero-art">
+      <div class="board" aria-hidden="true">
+        <span class="pc-hot" style="--f:4;--r:3"></span>
+        <img class="pc" src="assets/pieces/bking.png" alt="" style="--f:4;--r:0">
+        <img class="pc" src="assets/pieces/bknight.png" alt="" style="--f:5;--r:2">
+        <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:4;--r:3">
+        <img class="pc" src="assets/pieces/wbishop.png" alt="" style="--f:2;--r:4">
+        <img class="pc" src="assets/pieces/wrook.png" alt="" style="--f:0;--r:7">
+        <img class="pc" src="assets/pieces/wking.png" alt="" style="--f:4;--r:7">
+      </div>
+      <p class="ticket">Chess · mostly</p>
+    </div>
+  </section>
+
+  <section class="rules" id="rules">
+    <div class="section-head">
+      <p class="kicker">The disagreements</p>
+      <h2>Three small changes to a very old game</h2>
+    </div>
+
+    <div class="cards">
+      <article class="card">
+        <p class="num">01</p>
+        <h3>Captures pay out</h3>
+        <p>
+          Take a piece and a token drops into your tray. Eight are in the bag and five slots
+          to hold them.
+        </p>
+        <ul class="tags">
+          <li>Mutiny</li>
+          <li>Detonation</li>
+          <li>Clone</li>
+          <li>Revenant</li>
+          <li>Warp</li>
+          <li>Morph</li>
+          <li>Defect</li>
+          <li>Bond</li>
+        </ul>
+        <p class="aside">For now the tray is a receipt. The pieces are still arguing about what the tokens should do.</p>
+      </article>
+
+      <article class="card">
+        <p class="num">02</p>
+        <h3>Promotion is a wheel</h3>
+        <p>
+          No picking. Push a pawn to the far rank and the wheel decides. Knight most nights,
+          queen about one time in seventeen.
+        </p>
+        <dl class="ledger">
+          <div><dt>Knight</dt><dd>41%</dd></div>
+          <div><dt>Bishop</dt><dd>29%</dd></div>
+          <div><dt>Rook</dt><dd>24%</dd></div>
+          <div><dt>Queen</dt><dd>6%</dd></div>
+        </dl>
+      </article>
+
+      <article class="card">
+        <p class="num">03</p>
+        <h3>Cash out</h3>
+        <p>
+          Any piece still standing can be sold back as pawns. Select it, press <kbd>C</kbd>,
+          and the empty squares around it fill up.
+        </p>
+        <dl class="ledger">
+          <div><dt>Queen</dt><dd>9 pawns</dd></div>
+          <div><dt>Rook</dt><dd>5 pawns</dd></div>
+          <div><dt>Bishop</dt><dd>3 pawns</dd></div>
+          <div><dt>Knight</dt><dd>3 pawns</dd></div>
+        </dl>
+        <p class="aside">Pawns and kings have no cash value. The king would like a word.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="controls">
+    <div class="section-head">
+      <p class="kicker">At the board</p>
+      <h2>Controls</h2>
+    </div>
+    <ul class="keys">
+      <li><span><kbd>Click</kbd> <kbd>Drag</kbd></span> select a piece, then move to a highlighted square</li>
+      <li><span><kbd>N</kbd></span> new game</li>
+      <li><span><kbd>U</kbd></span> undo the last move</li>
+      <li><span><kbd>C</kbd></span> cash out the selected piece</li>
+      <li><span><kbd>Esc</kbd></span> deselect</li>
+      <li><span><kbd>Mate 1</kbd></span> load a mate-in-one position</li>
+    </ul>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <p>chess but better · a browser port of the love2d game</p>
+  <p><a href="game.html">Play the board →</a></p>
+</footer>
+
 </body>
 </html>

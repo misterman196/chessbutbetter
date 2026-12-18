@@ -263,6 +263,13 @@ function drawTopBar() {
   const subW = textW(sub, subPx, 400, SERIF, "italic");
   const titleEnd = pad + tw + subPx * 0.7 + subW + pad;
 
+  // the wordmark is the way home
+  L.homeR = { x: 0, y: 0, w: Math.min(titleEnd, L.cashR.x - 4), h: L.top };
+  if (!promo && pointer.x >= 0 && inside(L.homeR, pointer.x, pointer.y)) {
+    fill(COL.ox);
+    ctx.fillRect(pad, midY + titlePx * 0.5 + 3, titleEnd - pad * 2, 2);
+  }
+
   const rightEdge = L.cashR.x - L.H * 0.025;
   const avail = rightEdge - titleEnd;
   if (avail > 60) {
@@ -871,7 +878,7 @@ function cashOut() {
   clearFX();
   fixLock();
   spawnCapture(cx, cy);
-  say((PIECE_NAMES[piece.t] || "Piece") + " cashed out for " + place +
+  say((PIECE_NAMES[p.t] || "Piece") + " cashed out for " + place +
     " pawn" + (place === 1 ? "" : "s") + ".");
 }
 
@@ -943,6 +950,7 @@ function onPointerDown(e) {
   const my = e.clientY - r.top;
 
   if (promo) { advancePromotion(); return; }
+  if (L.homeR && inside(L.homeR, mx, my)) { window.location.href = "index.html"; return; }
   if (inside(L.newR, mx, my)) { newGame(); return; }
   if (inside(L.mateR, mx, my)) { mate1(); return; }
   if (inside(L.cashR, mx, my)) { cashOut(); return; }
@@ -974,7 +982,7 @@ function onPointerDown(e) {
 
 function refreshHover(mx, my) {
   pointer.x = mx; pointer.y = my;
-  const overButton = L && (inside(L.newR, mx, my) ||
+  const overButton = L && (!!L.homeR && inside(L.homeR, mx, my) || inside(L.newR, mx, my) ||
     inside(L.mateR, mx, my) || inside(L.cashR, mx, my));
   const sq = L && !promo ? toSquare(mx, my) : null;
   hover = sq;
