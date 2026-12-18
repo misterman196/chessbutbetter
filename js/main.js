@@ -39,6 +39,7 @@ let toast = null;
 let promo = null;
 let lastPromoRot = null;
 let hover = null;
+let drag = null;
 let pointer = { x: -1, y: -1 };
 
 // ---------- helpers ----------
@@ -284,7 +285,7 @@ function drawBoard() {
     }
   }
 
-  if (hover && !promo) {
+  if (hover && !promo && !(drag && drag.active)) {
     const [px, py] = sqPos(hover[0], hover[1]);
     ctx.strokeStyle = rgb([0.086, 0.075, 0.063], 0.34);
     ctx.lineWidth = 2;
@@ -314,10 +315,20 @@ function drawBoard() {
     ctx.fillRect(px, py, L.sq, L.sq);
   }
 
+  // square the dragged piece would land on
+  if (drag && drag.active && sel) {
+    const ds = toSquare(drag.x, drag.y);
+    if (ds && selMoves.some((m) => m.to[0] === ds[0] && m.to[1] === ds[1])) {
+      const [px, py] = sqPos(ds[0], ds[1]);
+      fill([COL.sel[0], COL.sel[1], COL.sel[2], 0.85]);
+      ctx.fillRect(px, py, L.sq, L.sq);
+    }
+  }
+
   for (let y = 1; y <= 8; y++) {
     for (let x = 1; x <= 8; x++) {
       const p = game.board[y][x];
-      if (p) {
+      if (p && !(drag && drag.active && x === drag.from[0] && y === drag.from[1])) {
         const [px, py] = sqPos(x, y);
         drawPiece(ctx, p.t, p.c, px, py, L.sq);
       }
@@ -346,6 +357,20 @@ function drawBoard() {
       ctx.beginPath();
       ctx.arc(cx, cy, L.sq * 0.125, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+
+  // the lifted piece rides above the dots
+  if (drag && drag.active) {
+    const p = game.board[drag.from[1]][drag.from[0]];
+    if (p) {
+      const s = L.sq * 1.12;
+      ctx.save();
+      ctx.shadowColor = rgb(COL.ink, 0.4);
+      ctx.shadowBlur = L.sq * 0.14;
+      ctx.shadowOffsetY = L.sq * 0.1;
+      drawPiece(ctx, p.t, p.c, drag.x - s / 2, drag.y - s / 2, s);
+      ctx.restore();
     }
   }
 
@@ -859,31 +884,14 @@ function toSquare(mx, my) {
   return null;
 }
 
-function clickBoard(x, y) {
-  if (sel) {
-    const matches = selMoves.filter((m) => m.to[0] === x && m.to[1] === y);
-    if (matches.length > 0) {
-      const m = matches[0];
-      if (m.promo && matches.length > 1) startPromotion(m);
-      else doMove(m);
-      return;
-    }
-  }
-  const p = game.board[y][x];
-  if (p && p.c === game.turn && !Chess.isOver(game)) {
-    fixLock();
-    if (lockActive() && !(x === game.lock.x && y === game.lock.y)) {
-      clearSel();
-      return;
-    }
-    if (sel && sel.x === x && sel.y === y) clearSel();
-    else {
-      sel = { x, y };
-      selMoves = Chess.legalMoves(game, x, y);
-    }
-  } else {
-    clearSel();
-  }
+function tryMoveTo(x, y) {
+  if (!sel) return false;
+  const matches = selMoves.filter((m) => m.to[0] === x && m.to[1] === y);
+  if (matches.length === 0) return false;
+  const m = matches[0];
+  if (m.promo && matches.length > 1) startPromotion(m);
+  else doMove(m);
+  return true;
 }
 
 function newGame() {
@@ -939,18 +947,76 @@ function onPointerDown(e) {
   if (inside(L.mateR, mx, my)) { mate1(); return; }
   if (inside(L.cashR, mx, my)) { cashOut(); return; }
   const sq = toSquare(mx, my);
-  if (sq) clickBoard(sq[0], sq[1]);
+  if (!sq) return;
+  const [x, y] = sq;
+  pointer.x = mx; pointer.y = my;
+
+  if (tryMoveTo(x, y)) return;
+
+  const p = game.board[y][x];
+  if (p && p.c === game.turn && !Chess.isOver(game)) {
+    fixLock();
+    if (lockActive() && !(x === game.lock.x && y === game.lock.y)) {
+      clearSel();
+      return;
+    }
+    const wasSel = !!(sel && sel.x === x && sel.y === y);
+    if (!wasSel) {
+      sel = { x, y };
+      selMoves = Chess.legalMoves(game, x, y);
+    }
+    drag = { from: [x, y], sx: mx, sy: my, x: mx, y: my, active: false, wasSel, pointerId: e.pointerId };
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+  } else {
+    clearSel();
+  }
+}
+
+function refreshHover(mx, my) {
+  pointer.x = mx; pointer.y = my;
+  const overButton = L && (inside(L.newR, mx, my) ||
+    inside(L.mateR, mx, my) || inside(L.cashR, mx, my));
+  const sq = L && !promo ? toSquare(mx, my) : null;
+  hover = sq;
+  canvas.style.cursor = drag && drag.active ? "grabbing" : (overButton || (sq && !promo) ? "pointer" : "default");
 }
 
 function onPointerMove(e) {
   const r = canvas.getBoundingClientRect();
-  pointer.x = e.clientX - r.left;
-  pointer.y = e.clientY - r.top;
-  const overButton = L && (inside(L.newR, pointer.x, pointer.y) ||
-    inside(L.mateR, pointer.x, pointer.y) || inside(L.cashR, pointer.x, pointer.y));
-  const sq = L && !promo ? toSquare(pointer.x, pointer.y) : null;
-  hover = sq;
-  canvas.style.cursor = overButton || (sq && !promo) ? "pointer" : "default";
+  const mx = e.clientX - r.left;
+  const my = e.clientY - r.top;
+  if (drag) {
+    drag.x = mx;
+    drag.y = my;
+    if (!drag.active && Math.hypot(mx - drag.sx, my - drag.sy) > 4) drag.active = true;
+  }
+  refreshHover(mx, my);
+}
+
+function onPointerUp(e) {
+  if (e.button !== 0 || !drag) return;
+  const d = drag;
+  if (e.pointerId !== d.pointerId) return;
+  drag = null;
+  try { canvas.releasePointerCapture(d.pointerId); } catch {}
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left;
+  const my = e.clientY - r.top;
+
+  if (d.active) {
+    const sq = toSquare(mx, my);
+    if (!(sq && tryMoveTo(sq[0], sq[1]))) clearSel();
+  } else if (d.wasSel) {
+    clearSel();
+  }
+  refreshHover(mx, my);
+}
+
+function onPointerCancel(e) {
+  if (!drag || (e.pointerId !== undefined && e.pointerId !== drag.pointerId)) return;
+  try { canvas.releasePointerCapture(drag.pointerId); } catch {}
+  drag = null;
+  refreshHover(pointer.x, pointer.y);
 }
 
 function onKeyDown(e) {
@@ -963,7 +1029,7 @@ function onKeyDown(e) {
     }
     return;
   }
-  if (k === "escape") clearSel();
+  if (k === "escape") { drag = null; clearSel(); }
   else if (k === "n") newGame();
   else if (k === "u") undo();
   else if (k === "c") cashOut();
@@ -1016,7 +1082,10 @@ function frame(now) {
 
 canvas.addEventListener("pointerdown", onPointerDown);
 canvas.addEventListener("pointermove", onPointerMove);
+canvas.addEventListener("pointerup", onPointerUp);
+canvas.addEventListener("pointercancel", onPointerCancel);
 canvas.addEventListener("pointerleave", () => {
+  if (drag && drag.active) return;
   pointer.x = -1;
   pointer.y = -1;
   hover = null;
