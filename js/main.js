@@ -199,7 +199,7 @@ function leaveNet() {
   net.stopped = true;
   clearTimeout(net.timer);
   if (net.active) {
-    onlineCall({ type: "leave", code: net.code, cid: net.cid }, { keepalive: true }).catch(() => {});
+    onlineCall({ type: "leave", code: net.code, cid: net.cid, seat: net.color }, { keepalive: true }).catch(() => {});
   }
   window.location.href = "index.html";
 }

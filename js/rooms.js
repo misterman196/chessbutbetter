@@ -165,12 +165,16 @@ export function roomService(store) {
     return undefined;
   }
 
-  async function watch(rawCode, rawCid) {
+  async function watch(rawCode) {
     const code = cleanCode(rawCode);
-    const cid = cleanId(rawCid);
     const [raw, pb] = await store.getMany([roomKey(code), presKey(code, "b")]);
     if (!raw) return { type: "watch", exists: false };
-    return { type: "watch", exists: true, opponent: !!pb && pb !== cid };
+    // The creator's lobby is never seated, so Black is "here" as soon as the
+    // Black seat exists and its owner is still polling — even when the friend
+    // joined from another tab in the same browser (same tab id, copied by
+    // duplicating the tab or opening it from the same window).
+    const b = owners(JSON.parse(raw)).b;
+    return { type: "watch", exists: true, opponent: !!b && pb === b };
   }
 
   function owners(room) {
@@ -215,12 +219,16 @@ export function roomService(store) {
       room.seats[seat] = cid;
       if (!(await store.cas(roomKey(code), raw, JSON.stringify(room), ROOM_TTL))) continue;
       await store.set(presKey(code, seat), cid, PRESENCE_MS);
-      const opp = pres[other(seat)];
+      const oppSeat = other(seat);
+      const opp = pres[oppSeat];
       return {
         type: "joined",
         code,
         color: seat,
-        opponent: !!opp && opp !== cid,
+        // Present means the other seat is owned and its owner is still polling.
+        // It does not matter whether that is a different browser or just a
+        // second tab of the same one (shared tab id).
+        opponent: !!room.seats[oppSeat] && opp === room.seats[oppSeat],
         rev: room.rev,
         state: room.game,
         sans: room.sans,
@@ -244,7 +252,14 @@ export function roomService(store) {
       return { error: err("seat_lost", "This tab no longer has a seat in that game. Rejoin with the code.") };
     }
     await store.set(presKey(code, seat), cid, PRESENCE_MS);
-    return { code, cid, seat, opponent: !!oppRaw && oppRaw !== cid };
+    const oppSeat = other(seat);
+    const oppOwner = owners(room)[oppSeat];
+    return {
+      code,
+      cid,
+      seat,
+      opponent: !!oppOwner && oppRaw === oppOwner,
+    };
   }
 
   // What changed at the room's latest revision (move / cash / reset), so both
@@ -286,7 +301,7 @@ export function roomService(store) {
   async function handle(msg) {
     if (!msg || typeof msg.type !== "string") return err("bad_request", "Bad request.");
     if (msg.type === "create") return create();
-    if (msg.type === "watch") return watch(msg.code, msg.cid);
+    if (msg.type === "watch") return watch(msg.code);
     if (msg.type === "check") return check(msg.code, msg.cid);
     if (msg.type === "join") return join(msg.code, msg.cid, msg.as);
     if (msg.type === "poll") return poll(msg);
@@ -320,7 +335,19 @@ export function roomService(store) {
     if (msg.type === "leave") {
       const code = cleanCode(msg.code);
       const cid = cleanId(msg.cid);
-      for (const seat of SEATS) {
+      // Only release the seat this tab held, so two tabs of one browser (which
+      // share a tab id) do not kick each other out when one of them goes home.
+      const seats = msg.seat === "w" || msg.seat === "b" ? [msg.seat] : SEATS;
+      for (const seat of seats) {
+        for (let i = 0; i < 5; i++) {
+          const raw = await store.get(roomKey(code));
+          if (!raw) break;
+          const room = JSON.parse(raw);
+          room.seats = owners(room);
+          if (room.seats[seat] !== cid) break;
+          room.seats[seat] = null;
+          if (await store.cas(roomKey(code), raw, JSON.stringify(room), ROOM_TTL)) break;
+        }
         const p = await store.get(presKey(code, seat));
         if (p === cid) await store.del(presKey(code, seat));
       }
