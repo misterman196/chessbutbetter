@@ -31,9 +31,10 @@
       </p>
       <div class="cta">
         <a class="btn btn-solid" href="game.html">Play</a>
+        <a class="btn btn-ghost" href="#online">Play online</a>
         <a class="btn btn-ghost" href="#rules">How it works</a>
       </div>
-      <p class="hint">No account, no install, no engine. Two players, one tab.</p>
+      <p class="hint">No account, no install, no engine. Two players, one tab — or two tabs, one code.</p>
     </div>
 
     <div class="hero-art">
@@ -48,6 +49,53 @@
       </div>
       <p class="ticket">Chess · mostly</p>
     </div>
+  </section>
+
+  <section class="online" id="online">
+    <div class="section-head">
+      <p class="kicker">Online</p>
+      <h2>Play with a friend, far away</h2>
+    </div>
+    <p class="online-lede">
+      One of you starts a game and gets a four-letter code. Send it over. The other types it in
+      and takes Black. No account, no lobby — the code is the whole invitation.
+    </p>
+
+    <div class="online-panels">
+      <div class="panel">
+        <p class="num">Create</p>
+        <h3>Start a game</h3>
+        <p>You play White. The board opens for both of you as soon as your opponent joins.</p>
+        <button class="btn btn-solid" id="createBtn" type="button">Create a game</button>
+        <div class="code-box" id="codeBox" hidden>
+          <p class="code-label">Your code</p>
+          <p class="code" id="codeText" aria-live="polite">····</p>
+          <div class="code-actions">
+            <button class="btn btn-ghost btn-small" id="copyBtn" type="button">Copy code</button>
+            <span class="code-status" id="createStatus">Waiting for your opponent…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <p class="num">Join</p>
+        <h3>Enter a code</h3>
+        <p>Got four letters? Type them in. You play Black.</p>
+        <form class="join-form" id="joinForm" novalidate>
+          <label class="sr-only" for="codeInput">Game code</label>
+          <input class="code-input" id="codeInput" name="code" type="text" inputmode="latin"
+            autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="4"
+            placeholder="ABCD" aria-describedby="onlineMsg">
+          <button class="btn btn-solid" id="joinBtn" type="submit" disabled>Join</button>
+        </form>
+      </div>
+    </div>
+
+    <p class="online-msg" id="onlineMsg" role="status" aria-live="polite"></p>
+    <p class="online-note">
+      Codes use letters only, no I or O. Games live in the memory of the running server
+      (<code>node serve.js</code>); a seat stays open for a while if someone drops out.
+    </p>
   </section>
 
   <section class="rules" id="rules">
@@ -132,5 +180,6 @@
   <p><a href="game.html">Play the board →</a></p>
 </footer>
 
+<script type="module" src="js/home.js"></script>
 </body>
 </html>

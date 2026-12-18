@@ -389,3 +389,63 @@ export function makeMove(s, move) {
   n.history.push({ state: s, move, san: name });
   return { game: n, san: name };
 }
+
+// Cash out: turn the piece on (x, y) into as many pawns as fit in the nearest
+// empty squares. Pure — returns the new state or the reason it was refused.
+export const CASH = { q: 9, r: 5, b: 3, n: 3 };
+const PIECE_WORD = { p: "Pawn", r: "Rook", n: "Knight", b: "Bishop", q: "Queen", k: "King" };
+
+export function cashOut(s, x, y) {
+  if (isOver(s)) return { ok: false, error: "" };
+  const p = s.board[y] && s.board[y][x];
+  if (!p || p.c !== s.turn) return { ok: false, error: "Pick a piece to cash out." };
+  const count = CASH[p.t];
+  if (!count) {
+    return {
+      ok: false,
+      error: "The " + (PIECE_WORD[p.t] || "piece").toLowerCase() + " has no cash value.",
+    };
+  }
+  const lock = s.lock;
+  if (lock && lock.side === s.turn && !(x === lock.x && y === lock.y)) {
+    return { ok: false, error: "Only the bonded piece may act." };
+  }
+
+  const empties = [];
+  for (let ey = 1; ey <= 8; ey++) {
+    for (let ex = 1; ex <= 8; ex++) {
+      if (!s.board[ey][ex] && !(ex === x && ey === y)) {
+        empties.push({ x: ex, y: ey, d: Math.max(Math.abs(ex - x), Math.abs(ey - y)) });
+      }
+    }
+  }
+  if (empties.length === 0) return { ok: false, error: "No room to cash out." };
+  empties.sort((a, b) => (a.d - b.d) || (a.y - b.y) || (a.x - b.x));
+
+  const n = copy(s);
+  n.history = s.history.slice();
+  const place = Math.min(count, empties.length);
+  n.board[y][x] = null;
+  for (let i = 0; i < place; i++) {
+    n.board[empties[i].y][empties[i].x] = { t: "p", c: p.c };
+  }
+  if (inCheck(n, p.c)) return { ok: false, error: "That would expose your king." };
+
+  if (p.t === "r") {
+    if (y === 8 && x === 1) n.castling.wq = false;
+    if (y === 8 && x === 8) n.castling.wk = false;
+    if (y === 1 && x === 1) n.castling.bq = false;
+    if (y === 1 && x === 8) n.castling.bk = false;
+  }
+  if (s.turn === "b") n.fullmove += 1;
+  n.turn = s.turn === "w" ? "b" : "w";
+  n.halfmove += 1;
+  const mark = recompute(n);
+  const move = { from: [x, y], to: [x, y], cash: true };
+  n.lastMove = move;
+  const san = p.t.toUpperCase() + "=" + place + "P" + mark;
+  n.history.push({ state: s, move, san });
+  const message = (PIECE_WORD[p.t] || "Piece") + " cashed out for " + place +
+    " pawn" + (place === 1 ? "" : "s") + ".";
+  return { ok: true, game: n, piece: p.t, place, san, message };
+}

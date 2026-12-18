@@ -20,7 +20,6 @@ const COL = {
   dot: [0.086, 0.075, 0.063, 0.34],
 };
 
-const CASH = { q: 9, r: 5, b: 3, n: 3 };
 const PIECE_NAMES = { p: "Pawn", r: "Rook", n: "Knight", b: "Bishop", q: "Queen", k: "King" };
 const SERIF = 'Georgia, "Times New Roman", Times, serif';
 const MONO = '"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace';
@@ -41,6 +40,213 @@ let lastPromoRot = null;
 let hover = null;
 let drag = null;
 let pointer = { x: -1, y: -1 };
+
+// ---------- online ----------
+
+const net = {
+  active: false,
+  ws: null,
+  code: null,
+  color: null, // "w" | "b" once the server has seated us
+  status: "idle", // connecting | waiting | playing | reconnecting | error
+  opponent: false,
+  error: "",
+  retry: 0,
+  retryTimer: null,
+  dropped: false,
+  left: false,
+};
+
+function socketURL() {
+  return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+}
+
+function sendNet(obj) {
+  const ws = net.ws;
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+
+function openSocket() {
+  if (net.left) return;
+  let ws;
+  try {
+    ws = new WebSocket(socketURL());
+  } catch {
+    net.status = "error";
+    net.error = "Can't reach the game server.";
+    return;
+  }
+  net.ws = ws;
+  ws.onopen = () => {
+    if (net.ws !== ws) return;
+    const join = { type: "join", code: net.code };
+    if (net.color) join.as = net.color;
+    ws.send(JSON.stringify(join));
+  };
+  ws.onmessage = (e) => {
+    if (net.ws !== ws) return;
+    let msg;
+    try {
+      msg = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    onNet(msg);
+  };
+  ws.onclose = () => {
+    if (net.ws !== ws) return;
+    net.ws = null;
+    if (net.left || net.status === "error") return;
+    reconnectNet();
+  };
+}
+
+function reconnectNet() {
+  net.retry += 1;
+  if (net.retry > 20) {
+    net.status = "error";
+    net.error = "Connection lost.";
+    return;
+  }
+  net.status = "reconnecting";
+  clearTimeout(net.retryTimer);
+  net.retryTimer = setTimeout(openSocket, Math.min(4000, 500 + net.retry * 500));
+}
+
+function startOnline(code, seat) {
+  net.active = true;
+  net.code = code;
+  net.color = seat || null;
+  net.status = "connecting";
+  openSocket();
+}
+
+function leaveNet() {
+  net.left = true;
+  clearTimeout(net.retryTimer);
+  const ws = net.ws;
+  net.ws = null;
+  if (ws) {
+    try {
+      ws.close();
+    } catch {}
+  }
+  window.location.href = "index.html";
+}
+
+function netCanMove() {
+  return net.status === "playing" && net.opponent && net.color === game.turn && !Chess.isOver(game);
+}
+
+function onlineStateLabel() {
+  if (net.status === "connecting") return "connecting…";
+  if (net.status === "reconnecting") return "reconnecting…";
+  if (net.status === "error") return net.error;
+  if (net.status === "playing" && net.opponent) return "opponent connected";
+  if (net.status === "waiting") return "waiting for opponent";
+  return "";
+}
+
+function onlineStrip() {
+  const side = net.color === "w" ? "WHITE" : net.color === "b" ? "BLACK" : "…";
+  return "ONLINE · CODE " + net.code + " · YOU ARE " + side + " · " + onlineStateLabel();
+}
+
+// Replace the local game with the server's snapshot. History states and the
+// loot tray are local-only niceties, so the snapshot carries just the SANs.
+function hydrate(st) {
+  const board = Array.from({ length: 9 }, () => new Array(9).fill(null));
+  for (let y = 1; y <= 8; y++) {
+    for (let x = 1; x <= 8; x++) {
+      const p = st.board[y] && st.board[y][x];
+      board[y][x] = p ? { t: p.t, c: p.c } : null;
+    }
+  }
+  const lm = st.lastMove
+    ? {
+      from: [st.lastMove.from[0], st.lastMove.from[1]],
+      to: [st.lastMove.to[0], st.lastMove.to[1]],
+      ...(st.lastMove.cash ? { cash: true } : {}),
+    }
+    : null;
+  game = {
+    board,
+    turn: st.turn,
+    castling: { ...st.castling },
+    ep: st.ep ? [st.ep[0], st.ep[1]] : null,
+    halfmove: st.halfmove,
+    fullmove: st.fullmove,
+    history: (st.history || []).map((h) => ({ san: h.san })),
+    status: st.status,
+    winner: st.winner,
+    lastMove: lm,
+    lock: st.lock ? { ...st.lock } : null,
+  };
+  clearSel();
+  drag = null;
+  promo = null;
+}
+
+function onNet(msg) {
+  if (msg.type === "joined") {
+    net.color = msg.color;
+    net.opponent = !!msg.opponent;
+    net.status = net.opponent ? "playing" : "waiting";
+    net.retry = 0;
+    net.error = "";
+    const back = net.dropped;
+    net.dropped = false;
+    hydrate(msg.state);
+    clearFX();
+    if (back) say("Reconnected.");
+    else if (!net.opponent) say("Code " + net.code + " — waiting for opponent.");
+    return;
+  }
+  if (msg.type === "opponent") {
+    net.opponent = !!msg.present;
+    net.status = net.opponent ? "playing" : "waiting";
+    if (net.opponent) {
+      say("Opponent joined — you are " + (net.color === "w" ? "White" : "Black") + ".");
+    } else {
+      say("Opponent left. Share code " + net.code + " to let them back in.");
+    }
+    return;
+  }
+  if (msg.type === "state") {
+    hydrate(msg.state);
+    if (msg.reset) {
+      inv = emptyInv();
+      lastPromoRot = null;
+      clearFX();
+      say("New game.");
+      return;
+    }
+    if (msg.move && msg.move.by !== net.color) {
+      if (msg.move.capture) spawnCapture(msg.move.capture[0], msg.move.capture[1]);
+      if (msg.move.wheel) {
+        const name = (PIECE_NAMES[msg.move.wheel.t] || msg.move.wheel.t).toLowerCase();
+        say("Opponent's pawn became a " + name + " (" +
+          Math.floor(msg.move.wheel.prob * 100 + 0.5) + "%).");
+      }
+    }
+    if (msg.cash && msg.cash.by !== net.color) {
+      spawnCapture(msg.cash.from[0], msg.cash.from[1]);
+      say(msg.cash.message);
+    }
+    return;
+  }
+  if (msg.type === "error") {
+    clearTimeout(net.retryTimer);
+    net.status = "error";
+    net.error = msg.message || "Something went wrong.";
+    const ws = net.ws;
+    if (ws) {
+      try {
+        ws.close();
+      } catch {}
+    }
+  }
+}
 
 // ---------- helpers ----------
 
@@ -112,7 +318,10 @@ function addLoot(side) {
 
 function layout() {
   const W = view.w, H = view.h;
-  const top = Math.max(46, Math.floor(H * 0.09));
+  // The top bar grows a thin strip in online games (code, seat, connection).
+  const barH = Math.max(46, Math.floor(H * 0.09));
+  const stripH = net.active ? Math.max(20, Math.min(26, Math.round(H * 0.03))) : 0;
+  const top = barH + stripH;
   const wide = W > (H - top) * 1.25;
   const panelW = wide ? Math.floor(W * 0.27) : 0;
   const areaW = W - panelW;
@@ -138,15 +347,15 @@ function layout() {
   };
 
   const bw = Math.max(56, Math.floor(W * 0.11));
-  const bh = Math.max(28, Math.floor(top * 0.62));
+  const bh = Math.max(28, Math.floor(barH * 0.62));
   const gap = Math.max(6, Math.floor(W * 0.012));
-  const btY = Math.floor((top - bh) / 2);
+  const btY = Math.floor((barH - bh) / 2);
   const newX = W - bw - gap;
   const mateX = newX - bw - gap;
   const cashX = Math.max(4, mateX - bw - gap);
 
   return {
-    W, H, top, wide,
+    W, H, top, barH, stripH, wide,
     panelW, panelX: areaW,
     x: bx, y: by, sq, size, tray,
     newR: { x: newX, y: btY, w: bw, h: bh },
@@ -180,14 +389,21 @@ function fixLock() {
 
 function canCash() {
   if (!sel || Chess.isOver(game)) return false;
+  if (net.active && !netCanMove()) return false;
   const p = game.board[sel.y][sel.x];
-  if (!p || p.c !== game.turn || !CASH[p.t]) return false;
+  if (!p || p.c !== game.turn || !Chess.CASH[p.t]) return false;
   const lock = game.lock;
   if (lock && lock.side === game.turn && !(sel.x === lock.x && sel.y === lock.y)) return false;
   return true;
 }
 
 function statusText() {
+  if (net.active) {
+    if (net.status === "connecting") return "Connecting…";
+    if (net.status === "reconnecting") return "Reconnecting…";
+    if (net.status === "error") return net.error;
+    if (net.status === "waiting" || !net.opponent) return "Code " + net.code + " — waiting for opponent";
+  }
   let txt;
   if (game.status === "checkmate") {
     txt = game.winner === "w" ? "Checkmate — White wins" : "Checkmate — Black wins";
@@ -213,7 +429,9 @@ function statusText() {
 
 function resultInfo() {
   if (game.status === "checkmate") {
-    return ["Checkmate", game.winner === "w" ? "White wins" : "Black wins"];
+    let sub = game.winner === "w" ? "White wins" : "Black wins";
+    if (net.active && net.color) sub = game.winner === net.color ? "You win" : "You lose";
+    return ["Checkmate", sub];
   }
   if (game.status === "stalemate") return ["Stalemate", "Draw"];
   if (game.status === "draw") return ["Draw", "Insufficient material"];
@@ -246,25 +464,43 @@ function drawButton(r, label, kind) {
 }
 
 function drawTopBar() {
+  const barH = L.barH;
   fill(COL.paperTop);
-  ctx.fillRect(0, 0, L.W, L.top);
+  ctx.fillRect(0, 0, L.W, barH);
+  if (L.stripH) {
+    fill(COL.paper2);
+    ctx.fillRect(0, barH, L.W, L.stripH);
+    fill(COL.ink, 0.22);
+    ctx.fillRect(0, barH, L.W, 1);
+  }
   fill(COL.ink);
   ctx.fillRect(0, L.top - 2, L.W, 2);
 
-  const pad = Math.floor(L.top * 0.36);
-  const midY = L.top / 2;
-  const titlePx = Math.round(L.top * 0.46);
+  const pad = Math.floor(barH * 0.36);
+  const midY = barH / 2;
+  let titlePx = Math.round(barH * 0.46);
+  const sub = "but better";
+  let subPx = Math.round(barH * 0.21);
+  let tw = textW("Chess", titlePx, 700);
+  let subW = textW(sub, subPx, 400, SERIF, "italic");
+  let titleEnd = pad + tw + subPx * 0.7 + subW + pad;
+  // On narrow screens the buttons leave little room: shrink the wordmark to fit
+  // instead of letting it run under CASH.
+  const room = L.cashR.x - 2;
+  if (titleEnd > room) {
+    const k = Math.max(0.45, (room - pad) / (titleEnd - pad));
+    titlePx = Math.max(14, Math.floor(titlePx * k));
+    subPx = Math.max(8, Math.floor(subPx * k));
+    tw = textW("Chess", titlePx, 700);
+    subW = textW(sub, subPx, 400, SERIF, "italic");
+    titleEnd = pad + tw + subPx * 0.7 + subW + pad;
+  }
 
   textAt("Chess", titlePx, pad, midY + 1, COL.ink, 700);
-  const tw = textW("Chess", titlePx, 700);
-  const subPx = Math.round(L.top * 0.21);
-  const sub = "but better";
   textAt(sub, subPx, pad + tw + subPx * 0.7, midY + titlePx * 0.2, COL.ox, 400, "left", SERIF, "italic");
-  const subW = textW(sub, subPx, 400, SERIF, "italic");
-  const titleEnd = pad + tw + subPx * 0.7 + subW + pad;
 
   // the wordmark is the way home
-  L.homeR = { x: 0, y: 0, w: Math.min(titleEnd, L.cashR.x - 4), h: L.top };
+  L.homeR = { x: 0, y: 0, w: Math.min(titleEnd, room), h: barH };
   if (!promo && pointer.x >= 0 && inside(L.homeR, pointer.x, pointer.y)) {
     fill(COL.ox);
     ctx.fillRect(pad, midY + titlePx * 0.5 + 3, titleEnd - pad * 2, 2);
@@ -274,13 +510,26 @@ function drawTopBar() {
   const avail = rightEdge - titleEnd;
   if (avail > 60) {
     const txt = statusText();
-    const px = fitPx(txt, Math.round(L.top * 0.3), avail, 400, SERIF, "italic");
+    const px = fitPx(txt, Math.round(barH * 0.3), avail, 400, SERIF, "italic");
     textAt(txt, px, titleEnd + avail / 2, midY + 1, COL.ink, 400, "center", SERIF, "italic");
   }
 
   drawButton(L.cashR, "CASH", canCash() ? "accent" : "off");
   drawButton(L.mateR, "MATE 1", "ghost");
   drawButton(L.newR, "NEW", "solid");
+
+  if (L.stripH) {
+    const sy = barH + L.stripH / 2 + 0.5;
+    const live = net.status === "playing" && net.opponent;
+    fill(live ? COL.ox : COL.inkSoft);
+    ctx.beginPath();
+    ctx.arc(pad + 4, sy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    const txt = onlineStrip();
+    const maxW = L.W - pad * 2 - 18;
+    const f = fitPx(txt, Math.max(10, Math.round(L.stripH * 0.5)), maxW, 600, MONO, "", 1.2);
+    textAt(txt, f, pad + 16, sy, COL.ink, 600, "left", MONO, "", 1.2);
+  }
 }
 
 function drawBoard() {
@@ -292,7 +541,7 @@ function drawBoard() {
     }
   }
 
-  if (hover && !promo && !(drag && drag.active)) {
+  if (hover && !promo && !(drag && drag.active) && (!net.active || netCanMove())) {
     const [px, py] = sqPos(hover[0], hover[1]);
     ctx.strokeStyle = rgb([0.086, 0.075, 0.063], 0.34);
     ctx.lineWidth = 2;
@@ -410,6 +659,22 @@ function drawPanel() {
   const x = L.panelX + pad;
   let y = L.top + pad * 1.1;
 
+  if (net.active) {
+    textAt("ONLINE", 11, x, y, COL.ox, 700, "left", MONO, "", 2);
+    y += 24;
+    const cf = Math.round(L.fontB * 0.9);
+    textAt(net.code.split("").join(" "), cf, x - 2, y, COL.ink, 700, "left", MONO, "", 2);
+    y += cf * 0.62;
+    const side = net.color === "w" ? "White" : net.color === "b" ? "Black" : "…";
+    const line = "You are " + side + " · " + onlineStateLabel();
+    const lf = fitPx(line, Math.max(11, Math.round(L.fontS * 0.92)), L.panelW - pad * 2, 400, SERIF, "italic");
+    textAt(line, lf, x, y + 4, COL.inkSoft, 400, "left", SERIF, "italic");
+    y += 24;
+    fill(COL.ink, 0.18);
+    ctx.fillRect(x, y, L.panelW - pad * 2, 1);
+    y += 16;
+  }
+
   textAt("MOVES", 11, x, y, COL.ox, 700, "left", MONO, "", 2);
   y += 14;
   fill(COL.ink);
@@ -439,7 +704,10 @@ function drawPanel() {
   const hintY = L.H - pad - 6;
   fill(COL.ink, 0.18);
   ctx.fillRect(x, hintY - 16, L.panelW - pad * 2, 1);
-  textAt("N new · U undo · C cash", Math.max(10, L.fontS * 0.86), x, hintY, COL.inkSoft, 400, "left", MONO);
+  textAt(
+    net.active ? "N new · C cash · title = home" : "N new · U undo · C cash",
+    Math.max(10, L.fontS * 0.86), x, hintY, COL.inkSoft, 400, "left", MONO
+  );
 }
 
 function drawInventory() {
@@ -485,11 +753,7 @@ function drawInventory() {
   }
 }
 
-function drawResult() {
-  const info = resultInfo();
-  if (!info) return;
-  const [title, sub] = info;
-
+function drawResultCard(title, sub) {
   // Paper veil over the board, then a plain editorial result block.
   ctx.fillStyle = rgb(COL.paper, 0.86);
   ctx.fillRect(L.x, L.y, L.size, L.size);
@@ -509,6 +773,16 @@ function drawResult() {
   fill(COL.ink);
   ctx.fillRect(cx - ruleW / 2, cy + sPx * 0.85, ruleW, 2);
   textAt(sub, sPx, cx, sY, COL.ink, 400, "center", SERIF, "italic");
+}
+
+function drawResult() {
+  if (net.active && net.status === "error") {
+    drawResultCard("Online game", net.error || "Connection lost.");
+    return;
+  }
+  const info = resultInfo();
+  if (!info) return;
+  drawResultCard(info[0], info[1]);
 }
 
 function drawToast() {
@@ -760,6 +1034,10 @@ function doMove(move) {
 
   fixLock();
   clearSel();
+
+  if (net.active) {
+    sendNet({ type: "move", move: { from: move.from, to: move.to, promo: move.promo || null } });
+  }
 }
 
 function startPromotion(m) {
@@ -819,67 +1097,18 @@ function updatePromotion(dt) {
 function cashOut() {
   if (Chess.isOver(game)) return;
   if (!sel) { say("Pick a piece to cash out."); return; }
-  const p = game.board[sel.y][sel.x];
-  if (!p || p.c !== game.turn) return;
-  const count = CASH[p.t];
-  if (!count) {
-    say("The " + (PIECE_NAMES[p.t] || "piece").toLowerCase() + " has no cash value.");
-    return;
-  }
-  const lock = game.lock;
-  if (lock && lock.side === game.turn && !(sel.x === lock.x && sel.y === lock.y)) {
-    say("Only the bonded piece may act.");
-    return;
-  }
-
-  const empties = [];
-  for (let y = 1; y <= 8; y++) {
-    for (let x = 1; x <= 8; x++) {
-      if (!game.board[y][x] && !(x === sel.x && y === sel.y)) {
-        empties.push({ x, y, d: Math.max(Math.abs(x - sel.x), Math.abs(y - sel.y)) });
-      }
-    }
-  }
-  if (empties.length === 0) { say("No room to cash out."); return; }
-  empties.sort((a, b) => (a.d - b.d) || (a.y - b.y) || (a.x - b.x));
-
-  const prev = game;
-  const n = Chess.copy(prev);
-  n.history = prev.history.slice();
-  const place = Math.min(count, empties.length);
-  n.board[sel.y][sel.x] = null;
-  for (let i = 0; i < place; i++) {
-    const e = empties[i];
-    n.board[e.y][e.x] = { t: "p", c: p.c };
-  }
-  if (Chess.inCheck(n, p.c)) { say("That would expose your king."); return; }
-
-  if (p.t === "r") {
-    if (sel.y === 8 && sel.x === 1) n.castling.wq = false;
-    if (sel.y === 8 && sel.x === 8) n.castling.wk = false;
-    if (sel.y === 1 && sel.x === 1) n.castling.bq = false;
-    if (sel.y === 1 && sel.x === 8) n.castling.bk = false;
-  }
-  if (prev.turn === "b") n.fullmove += 1;
-  n.turn = prev.turn === "w" ? "b" : "w";
-  n.halfmove += 1;
-  const mark = Chess.recompute(n);
-  n.lastMove = { from: [sel.x, sel.y], to: [sel.x, sel.y], cash: true };
-  n.history.push({
-    state: prev,
-    move: { from: [sel.x, sel.y], to: [sel.x, sel.y], cash: true },
-    san: p.t.toUpperCase() + "=" + place + "P" + mark,
-    invBefore: snapshotInv(),
-  });
+  if (net.active && !netCanMove()) return;
+  const res = Chess.cashOut(game, sel.x, sel.y);
+  if (!res.ok) { if (res.error) say(res.error); return; }
 
   const cx = sel.x, cy = sel.y;
-  game = n;
+  game = res.game;
   clearSel();
   clearFX();
   fixLock();
   spawnCapture(cx, cy);
-  say((PIECE_NAMES[p.t] || "Piece") + " cashed out for " + place +
-    " pawn" + (place === 1 ? "" : "s") + ".");
+  say(res.message);
+  if (net.active) sendNet({ type: "cash", from: [cx, cy] });
 }
 
 // ---------- input ----------
@@ -893,6 +1122,7 @@ function toSquare(mx, my) {
 
 function tryMoveTo(x, y) {
   if (!sel) return false;
+  if (net.active && !netCanMove()) return false;
   const matches = selMoves.filter((m) => m.to[0] === x && m.to[1] === y);
   if (matches.length === 0) return false;
   const m = matches[0];
@@ -902,6 +1132,11 @@ function tryMoveTo(x, y) {
 }
 
 function newGame() {
+  if (net.active) {
+    if (net.status === "error") { leaveNet(); return; }
+    sendNet({ type: "new" });
+    return;
+  }
   game = Chess.newGame();
   inv = emptyInv();
   promo = null;
@@ -911,6 +1146,7 @@ function newGame() {
 }
 
 function mate1() {
+  if (net.active) { say("Mate 1 is a local puzzle."); return; }
   const g = Chess.newGame();
   for (let y = 1; y <= 8; y++) for (let x = 1; x <= 8; x++) g.board[y][x] = null;
   g.board[1][7] = { t: "k", c: "b" };
@@ -933,6 +1169,7 @@ function mate1() {
 }
 
 function undo() {
+  if (net.active) { say("No undo in an online game."); return; }
   if (game.history.length > 0) {
     const entry = game.history[game.history.length - 1];
     game = entry.state;
@@ -950,7 +1187,7 @@ function onPointerDown(e) {
   const my = e.clientY - r.top;
 
   if (promo) { advancePromotion(); return; }
-  if (L.homeR && inside(L.homeR, mx, my)) { window.location.href = "index.html"; return; }
+  if (L.homeR && inside(L.homeR, mx, my)) { leaveNet(); return; }
   if (inside(L.newR, mx, my)) { newGame(); return; }
   if (inside(L.mateR, mx, my)) { mate1(); return; }
   if (inside(L.cashR, mx, my)) { cashOut(); return; }
@@ -962,7 +1199,7 @@ function onPointerDown(e) {
   if (tryMoveTo(x, y)) return;
 
   const p = game.board[y][x];
-  if (p && p.c === game.turn && !Chess.isOver(game)) {
+  if (p && p.c === game.turn && !Chess.isOver(game) && (!net.active || netCanMove())) {
     fixLock();
     if (lockActive() && !(x === game.lock.x && y === game.lock.y)) {
       clearSel();
@@ -986,7 +1223,8 @@ function refreshHover(mx, my) {
     inside(L.mateR, mx, my) || inside(L.cashR, mx, my));
   const sq = L && !promo ? toSquare(mx, my) : null;
   hover = sq;
-  canvas.style.cursor = drag && drag.active ? "grabbing" : (overButton || (sq && !promo) ? "pointer" : "default");
+  const live = !net.active || netCanMove();
+  canvas.style.cursor = drag && drag.active ? "grabbing" : (overButton || (sq && live) ? "pointer" : "default");
 }
 
 function onPointerMove(e) {
@@ -1102,6 +1340,11 @@ canvas.addEventListener("pointerleave", () => {
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("keydown", onKeyDown);
 window.addEventListener("resize", resize);
+
+const params = new URLSearchParams(window.location.search);
+const roomCode = String(params.get("code") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+const roomSeat = params.get("as") === "w" || params.get("as") === "b" ? params.get("as") : null;
+if (roomCode.length === 4) startOnline(roomCode, roomSeat);
 
 resize();
 loadPieces().then(() => requestAnimationFrame((t) => { lastT = t; frame(t); }));
