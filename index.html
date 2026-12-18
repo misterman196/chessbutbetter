@@ -169,8 +169,42 @@
       <li><span><kbd>U</kbd></span> undo the last move</li>
       <li><span><kbd>C</kbd></span> cash out the selected piece</li>
       <li><span><kbd>Esc</kbd></span> deselect</li>
-      <li><span><kbd>Debug board</kbd></span> click the miniature at the bottom to load the mate-in-one testing board</li>
+      <li><span><kbd>Mate 1</kbd></span> load the mate-in-one testing board</li>
     </ul>
+  </section>
+
+  <section class="testing" id="testing">
+    <div class="section-head">
+      <p class="kicker">Debug</p>
+      <h2>Testing board</h2>
+    </div>
+
+    <div class="testing-row">
+      <a class="test-board" href="game.html?mate=1" aria-label="Open the mate-in-one testing board">
+        <div class="board" aria-hidden="true">
+          <span class="pc-hot" style="--f:0;--r:0"></span>
+          <img class="pc" src="assets/pieces/bking.png" alt="" style="--f:6;--r:0">
+          <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:5;--r:1">
+          <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:6;--r:1">
+          <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:7;--r:1">
+          <img class="pc" src="assets/pieces/wrook.png" alt="" style="--f:0;--r:7">
+          <img class="pc" src="assets/pieces/wking.png" alt="" style="--f:1;--r:7">
+        </div>
+      </a>
+
+      <div class="testing-copy">
+        <p class="num">Mate in 1 · Ra8#</p>
+        <p>
+          A one-move problem for checking the board: the black king on g8 is boxed in by its own
+          pawns, and White's rook on a1 has the run of the a-file. The gold square is a8.
+        </p>
+        <p>
+          Click the board to load this position straight onto the game board in a local game.
+          The same position is a button — <kbd>Mate 1</kbd> — in the top bar at the board.
+        </p>
+        <a class="btn btn-solid" href="game.html?mate=1">Open the testing board</a>
+      </div>
+    </div>
   </section>
 
 </main>

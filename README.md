@@ -31,7 +31,7 @@ game (`python -m http.server`), just not online play.
   `js/chess.js` rules, and both players sync from `POST /api/room` (a short poll while the tab is
   visible, faster while a game is live). Illegal or out-of-turn input is ignored and the
   sender is re-synced. A stale "new game" press cannot wipe a game that has moved on.
-- No undo or testing board in online games. `N` asks the server for a fresh game for both sides.
+- No undo or Mate 1 in online games. `N` asks the server for a fresh game for both sides.
 - Each tab owns its seat, so reloading or dropping off keeps your colour. If the other player
   goes quiet for ~9 seconds their seat opens up again, and the remaining player sees the code
   so it can be shared with someone else.
@@ -45,8 +45,9 @@ game (`python -m http.server`), just not online play.
 
 - Click a piece, click a highlighted square to move (or drag it).
 - `N` new game, `U` undo, `C` cash out, `Esc` deselect.
-- The **debug board** — the miniature under the loot tray in local games — loads the testing board
-  (a mate-in-one position: Ra8#). It is not available in online games.
+- Mate 1 in the top bar loads the testing board (a mate-in-one position: Ra8#). It is not
+  available in online games. The same board is shown at the bottom of the home page and links to
+  `game.html?mate=1`.
 - Promotion: click the wheel or press Space/Enter/Esc to settle it.
 - Click the wordmark in the top-left to go back to the home page.
 

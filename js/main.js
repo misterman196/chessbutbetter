@@ -25,15 +25,6 @@ const PIECE_NAMES = { p: "Pawn", r: "Rook", n: "Knight", b: "Bishop", q: "Queen"
 const SERIF = 'Georgia, "Times New Roman", Times, serif';
 const MONO = '"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace';
 
-// The mate-in-one testing position: the black king on g8 is boxed in by its
-// own pawns on f7, g7 and h7, and White (rook a1, king b1) has Ra8#.
-// [piece, colour, file, rank] — the debug strip at the bottom shows this same
-// miniature and loads the position onto the board when clicked.
-const TEST_POSITION = [
-  ["k", "b", 7, 1], ["p", "b", 6, 2], ["p", "b", 7, 2], ["p", "b", 8, 2],
-  ["r", "w", 1, 8], ["k", "w", 2, 8],
-];
-
 const canvas = document.getElementById("board");
 const ctx = canvas.getContext("2d");
 const view = { w: 1, h: 1, dpr: 1 };
@@ -50,7 +41,6 @@ let lastPromoRot = null;
 let hover = null;
 let drag = null;
 let pointer = { x: -1, y: -1 };
-let testing = false; // true while the testing board (mate in 1) is loaded
 
 // ---------- online ----------
 //
@@ -265,7 +255,6 @@ function hydrate(st, sans) {
   clearSel();
   drag = null;
   promo = null;
-  testing = false;
 }
 
 // ---------- helpers ----------
@@ -350,10 +339,8 @@ function layout() {
   const rowH = Math.max(16, Math.min(30, Math.round(H * 0.038)));
   const vgap = Math.max(4, Math.round(rowH * 0.3));
   const trayH = rowH * 2 + vgap * 3;
-  // local games get a thin debug strip under the tray (the testing board)
-  const dbgH = net.active ? 0 : Math.max(64, Math.round(rowH * 2.1));
 
-  const areaH = H - top - trayH - dbgH;
+  const areaH = H - top - trayH;
   let sq = Math.floor(Math.min(areaW, areaH) / 8);
   if (sq < 8) sq = 8;
   const size = sq * 8;
@@ -367,20 +354,21 @@ function layout() {
     x: bx, y: by + size + vgap,
     labW, rowH, cgap, vgap, cellW, step: cellW + cgap,
   };
-  const dbg = { x: bx, y: tray.y + rowH * 2 + vgap * 2, w: size, h: dbgH };
 
   const bw = Math.max(56, Math.floor(W * 0.11));
   const bh = Math.max(28, Math.floor(barH * 0.62));
   const gap = Math.max(6, Math.floor(W * 0.012));
   const btY = Math.floor((barH - bh) / 2);
   const newX = W - bw - gap;
-  const cashX = Math.max(4, newX - bw - gap);
+  const mateX = newX - bw - gap;
+  const cashX = Math.max(4, mateX - bw - gap);
 
   return {
     W, H, top, barH, stripH, wide,
     panelW, panelX: areaW,
-    x: bx, y: by, sq, size, tray, dbg, dbgH,
+    x: bx, y: by, sq, size, tray,
     newR: { x: newX, y: btY, w: bw, h: bh },
+    mateR: { x: mateX, y: btY, w: bw, h: bh },
     cashR: { x: cashX, y: btY, w: bw, h: bh },
     fontS: Math.max(11, Math.floor(H * 0.025)),
     fontM: Math.max(12, Math.floor(H * 0.032)),
@@ -536,6 +524,7 @@ function drawTopBar() {
   }
 
   drawButton(L.cashR, "CASH", canCash() ? "accent" : "off");
+  drawButton(L.mateR, "MATE 1", "ghost");
   drawButton(L.newR, "NEW", "solid");
 
   if (L.stripH) {
@@ -771,57 +760,6 @@ function drawInventory() {
       textAt(item.name, f, cx + I.cellW / 2 + 2, y + I.rowH / 2 + 0.5, COL.ink, 700, "center", MONO);
     }
   }
-}
-
-// The debug board: a miniature of the testing position (mate in 1) sitting
-// under the tray in local games. Clicking it loads that position onto the
-// real board; there is no button for it in the top bar.
-function drawDebugBoard() {
-  if (!L.dbgH) return;
-  const d = L.dbg;
-  const hot = pointer.x >= 0 && pointer.y >= 0 && inside(d, pointer.x, pointer.y) && !promo;
-  const pad = 6;
-
-  fill(COL.paper2, testing ? 0.92 : hot ? 0.85 : 0.5);
-  ctx.fillRect(d.x, d.y, d.w, d.h);
-  fill(COL.ink, testing || hot ? 0.9 : 0.25);
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = ctx.fillStyle;
-  ctx.strokeRect(d.x + 0.5, d.y + 0.5, d.w - 1, d.h - 1);
-
-  const side = Math.min(d.h - pad * 2, Math.floor(d.w * 0.46), 96);
-  const bx = d.x + pad + 2;
-  const by = d.y + Math.floor((d.h - side) / 2);
-  const cell = side / 8;
-
-  for (let ry = 0; ry < 8; ry++) {
-    for (let rx = 0; rx < 8; rx++) {
-      const fx = rx + 1;
-      const fy = 8 - ry;
-      fill(isLight(fx, fy) ? COL.light : COL.dark);
-      ctx.fillRect(bx + rx * cell, by + ry * cell, cell + 0.6, cell + 0.6);
-    }
-  }
-  for (const [t, c, fx, fy] of TEST_POSITION) {
-    drawPiece(ctx, t, c, bx + (fx - 1) * cell, by + (8 - fy) * cell, cell);
-  }
-  fill(COL.ink, 0.8);
-  ctx.fillRect(bx, by, side, 1.5);
-  ctx.fillRect(bx, by + side - 1.5, side, 1.5);
-  ctx.fillRect(bx, by, 1.5, side);
-  ctx.fillRect(bx + side - 1.5, by, 1.5, side);
-
-  const tx = bx + side + pad + 3;
-  const tw = Math.max(40, d.x + d.w - pad - tx);
-  const lbl = "DEBUG BOARD";
-  textAt(lbl, fitPx(lbl, Math.max(9, Math.round(side * 0.115)), tw, 700, MONO, "", 2),
-    tx, by + side * 0.2, COL.ox, 700, "left", MONO, "", 2);
-  const title = "Testing board";
-  textAt(title, fitPx(title, Math.round(side * 0.24), tw, 700),
-    tx, by + side * 0.56, COL.ink, 700, "left", SERIF);
-  const sub = testing ? "Mate in 1 · loaded on the board" : "Mate in 1 · click to load";
-  textAt(sub, fitPx(sub, Math.max(9, Math.round(side * 0.135)), tw, 400, SERIF, "italic"),
-    tx, by + side * 0.83, COL.inkSoft, 400, "left", SERIF, "italic");
 }
 
 function drawResultCard(title, sub) {
@@ -1212,16 +1150,20 @@ function newGame() {
   inv = emptyInv();
   promo = null;
   lastPromoRot = null;
-  testing = false;
   clearSel();
   clearFX();
 }
 
 function mate1() {
-  if (net.active) { say("The testing board is a local puzzle."); return; }
+  if (net.active) { say("Mate 1 is a local puzzle."); return; }
   const g = Chess.newGame();
   for (let y = 1; y <= 8; y++) for (let x = 1; x <= 8; x++) g.board[y][x] = null;
-  for (const [t, c, x, y] of TEST_POSITION) g.board[y][x] = { t, c };
+  g.board[1][7] = { t: "k", c: "b" };
+  g.board[2][6] = { t: "p", c: "b" };
+  g.board[2][7] = { t: "p", c: "b" };
+  g.board[2][8] = { t: "p", c: "b" };
+  g.board[8][1] = { t: "r", c: "w" };
+  g.board[8][2] = { t: "k", c: "w" };
   g.turn = "w";
   g.castling = { wk: false, wq: false, bk: false, bq: false };
   g.history = [];
@@ -1231,7 +1173,6 @@ function mate1() {
   game = g;
   inv = emptyInv();
   promo = null;
-  testing = true;
   clearSel();
   clearFX();
   say("Testing board — mate in 1.");
@@ -1258,7 +1199,7 @@ function onPointerDown(e) {
   if (promo) { advancePromotion(); return; }
   if (L.homeR && inside(L.homeR, mx, my)) { leaveNet(); return; }
   if (inside(L.newR, mx, my)) { newGame(); return; }
-  if (L.dbgH > 0 && inside(L.dbg, mx, my)) { mate1(); return; }
+  if (inside(L.mateR, mx, my)) { mate1(); return; }
   if (inside(L.cashR, mx, my)) { cashOut(); return; }
   const sq = toSquare(mx, my);
   if (!sq) return;
@@ -1289,7 +1230,7 @@ function onPointerDown(e) {
 function refreshHover(mx, my) {
   pointer.x = mx; pointer.y = my;
   const overButton = L && (!!L.homeR && inside(L.homeR, mx, my) || inside(L.newR, mx, my) ||
-    inside(L.cashR, mx, my) || (L.dbgH > 0 && inside(L.dbg, mx, my)));
+    inside(L.mateR, mx, my) || inside(L.cashR, mx, my));
   const sq = L && !promo ? toSquare(mx, my) : null;
   hover = sq;
   const live = !net.active || netCanMove();
@@ -1389,7 +1330,6 @@ function frame(now) {
   drawTopBar();
   drawPanel();
   drawInventory();
-  drawDebugBoard();
   drawResult();
   drawPromoWheel();
 
@@ -1421,6 +1361,8 @@ const params = new URLSearchParams(window.location.search);
 const roomCode = String(params.get("code") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
 const roomSeat = params.get("as") === "w" || params.get("as") === "b" ? params.get("as") : null;
 if (roomCode.length === 4) startOnline(roomCode, roomSeat);
+// The testing board lives at the bottom of the home page; it links here.
+else if (params.get("mate") === "1") mate1();
 
 resize();
 loadPieces().then(() => requestAnimationFrame((t) => { lastT = t; frame(t); }));
