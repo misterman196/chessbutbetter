@@ -2,6 +2,7 @@ import * as Chess from "./chess.js";
 import { ITEMS } from "./chaos.js";
 import { loadPieces, drawPiece } from "./pieces.js";
 import { WHEEL, WHEEL_TOTAL, SECTORS, PIECE_COL, sectorArc, buildSpin } from "./promo.js";
+import { api, clientId, Unreachable } from "./api.js";
 
 // Print-shop palette: warm paper, black ink, one oxblood accent. No glass,
 // no glow. Gold highlighter is the only loud thing on the board.
@@ -42,94 +43,163 @@ let drag = null;
 let pointer = { x: -1, y: -1 };
 
 // ---------- online ----------
+//
+// Transport: POST /api/room, one request at a time (polls and actions share a
+// queue so a stale poll can never overwrite a move that was just made). The
+// server owns the rules; the client applies moves optimistically, then
+// hydrates from the server's answer.
 
 const net = {
   active: false,
-  ws: null,
   code: null,
   color: null, // "w" | "b" once the server has seated us
+  cid: clientId(),
   status: "idle", // connecting | waiting | playing | reconnecting | error
   opponent: false,
   error: "",
-  retry: 0,
-  retryTimer: null,
-  dropped: false,
-  left: false,
+  rev: -1,
+  timer: null,
+  fails: 0,
+  resync: false,
+  stopped: false,
+  chain: Promise.resolve(),
 };
 
-function socketURL() {
-  return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+// Serialises all online requests for this tab.
+function onlineCall(msg, opts) {
+  const run = () => api(msg, opts);
+  const p = net.chain.then(run, run);
+  net.chain = p.then(() => {}, () => {});
+  return p;
 }
 
 function sendNet(obj) {
-  const ws = net.ws;
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  if (!net.active || net.stopped) return;
+  const full = { ...obj, code: net.code, seat: net.color, cid: net.cid };
+  if (obj.type === "new") full.rev = net.rev;
+  onlineCall(full).then(onReply, onNetDown);
 }
 
-function openSocket() {
-  if (net.left) return;
-  let ws;
-  try {
-    ws = new WebSocket(socketURL());
-  } catch {
+function onReply(msg) {
+  if (!msg || net.stopped) return;
+  if (msg.type === "error") {
     net.status = "error";
-    net.error = "Can't reach the game server.";
+    net.error = msg.message || "Something went wrong.";
+    clearTimeout(net.timer);
     return;
   }
-  net.ws = ws;
-  ws.onopen = () => {
-    if (net.ws !== ws) return;
-    const join = { type: "join", code: net.code };
-    if (net.color) join.as = net.color;
-    ws.send(JSON.stringify(join));
-  };
-  ws.onmessage = (e) => {
-    if (net.ws !== ws) return;
-    let msg;
-    try {
-      msg = JSON.parse(e.data);
-    } catch {
-      return;
+  if (msg.type === "sync") {
+    net.fails = 0;
+    applySync(msg);
+    schedulePoll();
+  }
+}
+
+function onNetDown() {
+  if (net.stopped) return;
+  net.fails += 1;
+  net.resync = true; // the request may or may not have reached the server
+  if (net.status !== "error") net.status = "reconnecting";
+  schedulePoll();
+}
+
+function applySync(r) {
+  net.opponent = !!r.opponent;
+  if (net.status !== "error") net.status = net.opponent ? "playing" : "waiting";
+  if (r.state && typeof r.rev === "number" && r.rev !== net.rev) {
+    const fresh = net.rev >= 0; // events only make sense after the first snapshot
+    net.rev = r.rev;
+    hydrate(r.state, r.sans);
+    clearFX();
+    if (r.reset) {
+      inv = emptyInv();
+      lastPromoRot = null;
+      say("New game.");
+    } else if (fresh && r.move && r.move.by !== net.color) {
+      if (r.move.capture) spawnCapture(r.move.capture[0], r.move.capture[1]);
+      if (r.move.wheel) {
+        const name = (PIECE_NAMES[r.move.wheel.t] || r.move.wheel.t).toLowerCase();
+        say("Opponent's pawn became a " + name + " (" +
+          Math.floor(r.move.wheel.prob * 100 + 0.5) + "%).");
+      }
+    } else if (fresh && r.cash && r.cash.by !== net.color) {
+      spawnCapture(r.cash.from[0], r.cash.from[1]);
+      say(r.cash.message);
     }
-    onNet(msg);
-  };
-  ws.onclose = () => {
-    if (net.ws !== ws) return;
-    net.ws = null;
-    if (net.left || net.status === "error") return;
-    reconnectNet();
-  };
+  }
 }
 
-function reconnectNet() {
-  net.retry += 1;
-  if (net.retry > 20) {
-    net.status = "error";
-    net.error = "Connection lost.";
-    return;
+function schedulePoll(ms) {
+  clearTimeout(net.timer);
+  if (!net.active || net.stopped || net.status === "error") return;
+  const delay = ms ?? (net.fails > 0
+    ? Math.min(4000, 1200 + net.fails * 600)
+    : document.hidden ? 1500 : 650);
+  net.timer = setTimeout(pollNet, delay);
+}
+
+async function pollNet() {
+  clearTimeout(net.timer);
+  if (!net.active || net.stopped || net.status === "error") return;
+  let wasDown = net.fails > 0;
+  try {
+    if (net.resync) net.rev = -1;
+    const r = await onlineCall({
+      type: "poll", code: net.code, seat: net.color, cid: net.cid, rev: net.rev,
+    });
+    if (net.stopped) return;
+    if (r.type === "error") { onReply(r); return; }
+    net.resync = false;
+    net.fails = 0;
+    applySync(r);
+    if (wasDown) say("Reconnected.");
+  } catch (err) {
+    if (!(err instanceof Unreachable)) throw err;
+    net.fails += 1;
+    if (net.status !== "error") net.status = "reconnecting";
   }
-  net.status = "reconnecting";
-  clearTimeout(net.retryTimer);
-  net.retryTimer = setTimeout(openSocket, Math.min(4000, 500 + net.retry * 500));
+  schedulePoll();
+}
+
+async function joinNet() {
+  net.status = "connecting";
+  try {
+    const msg = { type: "join", code: net.code, cid: net.cid };
+    if (net.color) msg.as = net.color;
+    const r = await onlineCall(msg);
+    if (net.stopped) return;
+    if (r.type === "error") { onReply(r); return; }
+    if (r.type !== "joined") return;
+    net.color = r.color;
+    net.opponent = !!r.opponent;
+    net.status = net.opponent ? "playing" : "waiting";
+    net.rev = r.rev;
+    net.fails = 0;
+    hydrate(r.state, r.sans);
+    inv = emptyInv();
+    clearFX();
+    if (!net.opponent) say("Code " + net.code + " — waiting for opponent.");
+    schedulePoll();
+  } catch (err) {
+    if (!(err instanceof Unreachable)) throw err;
+    net.fails += 1;
+    net.status = "reconnecting";
+    schedulePoll();
+  }
 }
 
 function startOnline(code, seat) {
   net.active = true;
   net.code = code;
   net.color = seat || null;
-  net.status = "connecting";
-  openSocket();
+  joinNet();
 }
 
 function leaveNet() {
-  net.left = true;
-  clearTimeout(net.retryTimer);
-  const ws = net.ws;
-  net.ws = null;
-  if (ws) {
-    try {
-      ws.close();
-    } catch {}
+  net.stopped = true;
+  clearTimeout(net.timer);
+  if (net.active) {
+    onlineCall({ type: "leave", code: net.code, cid: net.cid }, { keepalive: true }).catch(() => {});
   }
   window.location.href = "index.html";
 }
@@ -154,7 +224,7 @@ function onlineStrip() {
 
 // Replace the local game with the server's snapshot. History states and the
 // loot tray are local-only niceties, so the snapshot carries just the SANs.
-function hydrate(st) {
+function hydrate(st, sans) {
   const board = Array.from({ length: 9 }, () => new Array(9).fill(null));
   for (let y = 1; y <= 8; y++) {
     for (let x = 1; x <= 8; x++) {
@@ -176,7 +246,7 @@ function hydrate(st) {
     ep: st.ep ? [st.ep[0], st.ep[1]] : null,
     halfmove: st.halfmove,
     fullmove: st.fullmove,
-    history: (st.history || []).map((h) => ({ san: h.san })),
+    history: (sans || []).map((s) => ({ san: s })),
     status: st.status,
     winner: st.winner,
     lastMove: lm,
@@ -185,67 +255,6 @@ function hydrate(st) {
   clearSel();
   drag = null;
   promo = null;
-}
-
-function onNet(msg) {
-  if (msg.type === "joined") {
-    net.color = msg.color;
-    net.opponent = !!msg.opponent;
-    net.status = net.opponent ? "playing" : "waiting";
-    net.retry = 0;
-    net.error = "";
-    const back = net.dropped;
-    net.dropped = false;
-    hydrate(msg.state);
-    clearFX();
-    if (back) say("Reconnected.");
-    else if (!net.opponent) say("Code " + net.code + " — waiting for opponent.");
-    return;
-  }
-  if (msg.type === "opponent") {
-    net.opponent = !!msg.present;
-    net.status = net.opponent ? "playing" : "waiting";
-    if (net.opponent) {
-      say("Opponent joined — you are " + (net.color === "w" ? "White" : "Black") + ".");
-    } else {
-      say("Opponent left. Share code " + net.code + " to let them back in.");
-    }
-    return;
-  }
-  if (msg.type === "state") {
-    hydrate(msg.state);
-    if (msg.reset) {
-      inv = emptyInv();
-      lastPromoRot = null;
-      clearFX();
-      say("New game.");
-      return;
-    }
-    if (msg.move && msg.move.by !== net.color) {
-      if (msg.move.capture) spawnCapture(msg.move.capture[0], msg.move.capture[1]);
-      if (msg.move.wheel) {
-        const name = (PIECE_NAMES[msg.move.wheel.t] || msg.move.wheel.t).toLowerCase();
-        say("Opponent's pawn became a " + name + " (" +
-          Math.floor(msg.move.wheel.prob * 100 + 0.5) + "%).");
-      }
-    }
-    if (msg.cash && msg.cash.by !== net.color) {
-      spawnCapture(msg.cash.from[0], msg.cash.from[1]);
-      say(msg.cash.message);
-    }
-    return;
-  }
-  if (msg.type === "error") {
-    clearTimeout(net.retryTimer);
-    net.status = "error";
-    net.error = msg.message || "Something went wrong.";
-    const ws = net.ws;
-    if (ws) {
-      try {
-        ws.close();
-      } catch {}
-    }
-  }
 }
 
 // ---------- helpers ----------
@@ -1340,6 +1349,12 @@ canvas.addEventListener("pointerleave", () => {
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("keydown", onKeyDown);
 window.addEventListener("resize", resize);
+
+// Coming back to the tab should feel instant rather than waiting for the next tick.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !net.active || net.stopped || net.status === "error") return;
+  if (net.status === "playing" || net.status === "waiting" || net.status === "reconnecting") pollNet();
+});
 
 const params = new URLSearchParams(window.location.search);
 const roomCode = String(params.get("code") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);

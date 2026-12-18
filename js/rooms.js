@@ -1,19 +1,26 @@
-// Online rooms. A room is one game between two seats: "w" (whoever created it)
-// and "b" (whoever joined with the four-letter code). All rules run here on
-// the server with the same chess.js the browser uses, so a client can only
-// ever send an intent — the server decides whether it is legal.
+// Online rooms as plain request/response actions, so the same logic runs
+// behind a Vercel Function (Upstash store) and behind `node serve.js` (memory
+// store). Clients poll "poll" while waiting; every move is an action.
+//
+// Keys:  cbb:room:<CODE>        -> room JSON (TTL 24h, refreshed on activity)
+//        cbb:pres:<CODE>:w / :b  -> client id of the tab sitting there (TTL 9s)
 import * as Chess from "./chess.js";
 import { WHEEL, WHEEL_TOTAL } from "./promo.js";
 
 // No I or O — too easy to misread in a code someone reads aloud.
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_LEN = 4;
-const ROOM_TTL = 15 * 60 * 1000; // empty rooms stick around this long for reconnects
-const MAX_ROOMS = 400;
+const ROOM_TTL = 24 * 60 * 60 * 1000;
+const PRESENCE_MS = 9000;
 const SEATS = ["w", "b"];
-
 const cleanCode = (raw) => String(raw || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 8);
+const other = (seat) => (seat === "w" ? "b" : "w");
+const roomKey = (code) => "cbb:room:" + code;
+const presKey = (code, seat) => "cbb:pres:" + code + ":" + seat;
+const inRange = (n) => Number.isInteger(n) && n >= 1 && n <= 8;
+const err = (reason, message) => ({ type: "error", reason, message });
 
+// Compact state kept in the room: current position, no undo history states.
 function snapshot(g) {
   const board = [new Array(9).fill(null)];
   for (let y = 1; y <= 8; y++) {
@@ -35,283 +42,295 @@ function snapshot(g) {
     winner: g.winner,
     lastMove: g.lastMove ? { ...g.lastMove } : null,
     lock: g.lock ? { ...g.lock } : null,
-    history: g.history.map((h) => ({ san: h.san })),
   };
 }
 
-const inRange = (n) => Number.isInteger(n) && n >= 1 && n <= 8;
+function fromSnapshot(st) {
+  const board = Array.from({ length: 9 }, () => new Array(9).fill(null));
+  for (let y = 1; y <= 8; y++) {
+    for (let x = 1; x <= 8; x++) {
+      const p = st.board[y] && st.board[y][x];
+      board[y][x] = p ? { t: p.t, c: p.c } : null;
+    }
+  }
+  return {
+    board,
+    turn: st.turn,
+    castling: { ...st.castling },
+    ep: st.ep ? [st.ep[0], st.ep[1]] : null,
+    halfmove: st.halfmove,
+    fullmove: st.fullmove,
+    history: [],
+    status: st.status,
+    winner: st.winner,
+    lastMove: st.lastMove ? { ...st.lastMove } : null,
+    lock: st.lock ? { ...st.lock } : null,
+  };
+}
 
-export function createRoomManager() {
-  const rooms = new Map();
-  const conns = new Set();
+// Applies one move to the room in place. Returns the info to broadcast, or
+// null when the move is not legal for the player in that seat right now.
+function applyMove(room, seat, mv) {
+  const g = fromSnapshot(room.game);
+  if (Chess.isOver(g) || g.turn !== seat) return null;
+  if (!mv || !Array.isArray(mv.from) || !Array.isArray(mv.to)) return null;
+  const [fx, fy] = mv.from;
+  const [tx, ty] = mv.to;
+  if (!inRange(fx) || !inRange(fy) || !inRange(tx) || !inRange(ty)) return null;
 
-  function send(conn, obj) {
-    if (conn) conn.send(JSON.stringify(obj));
+  const matches = Chess.legalMoves(g, fx, fy).filter((m) => m.to[0] === tx && m.to[1] === ty);
+  if (matches.length === 0) return null;
+
+  let move;
+  if (matches.length > 1 || matches[0].promo) {
+    // Promotion: the client tells us what the wheel landed on; we check the
+    // wheel's own odds rather than trusting a claimed probability.
+    move = matches.find((m) => m.promo === mv.promo);
+    if (!move) return null;
+  } else {
+    move = matches[0];
   }
 
-  function broadcast(room, obj) {
-    for (const c of SEATS) send(room.players[c], obj);
-  }
+  const capture = move.capture
+    ? (move.ep ? [move.to[0], move.from[1]] : [move.to[0], move.to[1]])
+    : null;
+  const out = Chess.makeMove(g, move);
+  room.game = snapshot(out.game);
+  room.sans.push(out.san);
 
-  function newCode() {
+  const info = { by: seat, from: move.from.slice(), to: move.to.slice(), san: out.san, capture };
+  if (move.promo) {
+    const entry = WHEEL.find((e) => e.t === move.promo);
+    info.wheel = { t: move.promo, prob: entry ? entry.w / WHEEL_TOTAL : 0 };
+  }
+  return info;
+}
+
+function applyCash(room, seat, from) {
+  const g = fromSnapshot(room.game);
+  if (Chess.isOver(g) || g.turn !== seat) return null;
+  if (!Array.isArray(from) || !inRange(from[0]) || !inRange(from[1])) return null;
+  const res = Chess.cashOut(g, from[0], from[1]);
+  if (!res.ok) return null;
+  room.game = snapshot(res.game);
+  room.sans.push(res.san);
+  return {
+    by: seat,
+    from: [from[0], from[1]],
+    piece: res.piece,
+    place: res.place,
+    message: res.message,
+  };
+}
+
+export function roomService(store) {
+  const cleanId = (raw) => String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40);
+  const freshRoom = (code) => ({
+    code,
+    created: Date.now(),
+    updatedAt: Date.now(),
+    rev: 0,
+    sans: [],
+    seats: { w: null, b: null }, // cid of the tab owning each seat
+    game: snapshot(Chess.newGame()),
+    last: null,
+  });
+
+  async function create() {
     for (let i = 0; i < 50; i++) {
       let code = "";
       for (let k = 0; k < CODE_LEN; k++) {
         code += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
       }
-      if (!rooms.has(code)) return code;
+      if (await store.setNX(roomKey(code), JSON.stringify(freshRoom(code)), ROOM_TTL)) {
+        return { type: "created", code };
+      }
     }
-    return null;
+    return err("busy", "Could not make a new code. Try again.");
   }
 
-  function detachWatcher(conn) {
-    const room = conn.watching;
-    conn.watching = null;
-    if (room && room.watcher === conn) {
-      room.watcher = null;
-      if (!room.players.w && !room.players.b) room.emptySince = Date.now();
+  // One atomic read-modify-write on the room. fn(room) returns null when the
+  // action changes nothing (no write, no rev bump) or an object to broadcast.
+  async function mutate(code, fn) {
+    for (let i = 0; i < 10; i++) {
+      const raw = await store.get(roomKey(code));
+      if (!raw) return null;
+      const room = JSON.parse(raw);
+      const out = fn(room);
+      if (!out) return { room, out: null };
+      room.rev += 1;
+      room.updatedAt = Date.now();
+      if (await store.cas(roomKey(code), raw, JSON.stringify(room), ROOM_TTL)) return { room, out };
     }
+    return undefined;
   }
 
-  function leave(conn) {
-    detachWatcher(conn);
-    const room = conn.room;
-    conn.room = null;
-    if (!room) return;
-    const seat = conn.seat;
-    conn.seat = null;
-    if (room.players[seat] === conn) room.players[seat] = null;
-    const other = room.players[seat === "w" ? "b" : "w"];
-    if (other) send(other, { type: "opponent", present: false });
-    if (!room.players.w && !room.players.b) room.emptySince = Date.now();
-  }
-
-  // Lobby "create": makes the room and watches it, but holds no seat. The
-  // creator's board page claims White with join { as: "w" } once someone shows up.
-  function create(conn) {
-    if (conn.room) leave(conn);
-    detachWatcher(conn);
-    prune();
-    if (rooms.size >= MAX_ROOMS) {
-      send(conn, {
-        type: "error",
-        reason: "busy",
-        message: "The server is full of games right now. Try again in a minute.",
-      });
-      return;
-    }
-    const code = newCode();
-    if (!code) {
-      send(conn, { type: "error", reason: "busy", message: "Could not make a new code. Try again." });
-      return;
-    }
-    const room = {
-      code,
-      game: Chess.newGame(),
-      players: { w: null, b: null },
-      watcher: conn,
-      emptySince: null,
-      touched: Date.now(),
-    };
-    rooms.set(code, room);
-    conn.watching = room;
-    send(conn, { type: "created", code });
-  }
-
-  // Lobby "join": only checks the code is real, so the board page can claim the seat.
-  function check(conn, rawCode) {
+  async function watch(rawCode, rawCid) {
     const code = cleanCode(rawCode);
-    const room = rooms.get(code);
-    if (!room) {
-      send(conn, {
-        type: "error",
-        reason: "not_found",
-        message: "No game with the code " + (code || "????") + ".",
-      });
-      return;
-    }
-    if (room.players.w && room.players.b) {
-      send(conn, { type: "error", reason: "full", message: "That game already has two players." });
-      return;
-    }
-    send(conn, { type: "found", code: room.code });
+    const cid = cleanId(rawCid);
+    const [raw, pb] = await store.getMany([roomKey(code), presKey(code, "b")]);
+    if (!raw) return { type: "watch", exists: false };
+    return { type: "watch", exists: true, opponent: !!pb && pb !== cid };
   }
 
-  function join(conn, rawCode, as) {
+  function owners(room) {
+    const seats = room.seats || {};
+    return { w: seats.w || null, b: seats.b || null };
+  }
+
+  async function check(rawCode, rawCid) {
     const code = cleanCode(rawCode);
-    const room = rooms.get(code);
-    if (!room) {
-      send(conn, {
-        type: "error",
-        reason: "not_found",
-        message: "No game with the code " + (code || "????") + ".",
+    const cid = cleanId(rawCid);
+    const [raw, pw, pb] = await store.getMany([roomKey(code), presKey(code, "w"), presKey(code, "b")]);
+    if (!raw) return err("not_found", "No game with the code " + (code || "????") + ".");
+    const seats = owners(JSON.parse(raw));
+    // A seat is taken while its owner is still around (presence is refreshed
+    // every poll); once the owner has been gone for a few seconds the seat
+    // opens up again for someone else.
+    const taken = (s) => !!seats[s] && seats[s] !== cid && (s === "w" ? pw : pb) === seats[s];
+    if (taken("w") && taken("b")) return err("full", "That game already has two players.");
+    return { type: "found", code };
+  }
+
+  async function join(rawCode, rawCid, want) {
+    const code = cleanCode(rawCode);
+    const cid = cleanId(rawCid);
+    for (let i = 0; i < 10; i++) {
+      const raw = await store.get(roomKey(code));
+      if (!raw) return err("not_found", "No game with the code " + (code || "????") + ".");
+      const room = JSON.parse(raw);
+      room.seats = owners(room);
+      const [pw, pb] = await store.getMany([presKey(code, "w"), presKey(code, "b")]);
+      const pres = { w: pw, b: pb };
+      const taken = (s) => !!room.seats[s] && room.seats[s] !== cid && pres[s] === room.seats[s];
+
+      let seat = null;
+      if (want === "w" || want === "b") {
+        if (taken(want)) return err("seat_taken", "That seat is already taken.");
+        seat = want;
+      } else if (!taken("b")) seat = "b";
+      else if (!taken("w")) seat = "w";
+      else return err("full", "That game already has two players.");
+
+      room.seats[seat] = cid;
+      if (!(await store.cas(roomKey(code), raw, JSON.stringify(room), ROOM_TTL))) continue;
+      await store.set(presKey(code, seat), cid, PRESENCE_MS);
+      const opp = pres[other(seat)];
+      return {
+        type: "joined",
+        code,
+        color: seat,
+        opponent: !!opp && opp !== cid,
+        rev: room.rev,
+        state: room.game,
+        sans: room.sans,
+        last: room.last,
+      };
+    }
+    return err("busy", "The game is busy, try again.");
+  }
+
+  // Common path for actions taken from a seat. Only the tab that owns the seat
+  // may act on it; presence is refreshed with every request.
+  async function seated(msg) {
+    const code = cleanCode(msg.code);
+    const cid = cleanId(msg.cid);
+    const seat = msg.seat === "w" || msg.seat === "b" ? msg.seat : null;
+    if (!code || !cid || !seat) return { error: err("no_room", "Join a game first.") };
+    const [raw, oppRaw] = await store.getMany([roomKey(code), presKey(code, other(seat))]);
+    if (!raw) return { error: err("not_found", "That game has expired. Start a new one.") };
+    const room = JSON.parse(raw);
+    if (owners(room)[seat] !== cid) {
+      return { error: err("seat_lost", "This tab no longer has a seat in that game. Rejoin with the code.") };
+    }
+    await store.set(presKey(code, seat), cid, PRESENCE_MS);
+    return { code, cid, seat, opponent: !!oppRaw && oppRaw !== cid };
+  }
+
+  // What changed at the room's latest revision (move / cash / reset), so both
+  // the player who acted and the one polling can run the same client cues.
+  function eventFields(room) {
+    const last = room.last;
+    if (!last || last.rev !== room.rev) return {};
+    if (last.kind === "cash") return { cash: last.data };
+    if (last.kind === "move") return { move: last.data };
+    if (last.kind === "new") return { reset: true };
+    return {};
+  }
+
+  async function poll(msg) {
+    const s = await seated(msg);
+    if (s.error) return s.error;
+    const raw = await store.get(roomKey(s.code));
+    if (!raw) return err("not_found", "That game has expired. Start a new one.");
+    const room = JSON.parse(raw);
+    const base = { type: "sync", rev: room.rev, opponent: s.opponent };
+    if (msg.rev === room.rev) return base;
+    return { ...base, state: room.game, sans: room.sans, last: room.last, ...eventFields(room) };
+  }
+
+  async function act(msg, fn) {
+    const s = await seated(msg);
+    if (s.error) return s.error;
+    const res = await mutate(s.code, (room) => fn(room, s.seat));
+    if (res === null) return err("not_found", "That game has expired or the server restarted.");
+    if (res === undefined) return err("busy", "The game is busy, try again.");
+    if (!res.out) {
+      // Refused or stale: just tell this client where things really stand.
+      return { type: "sync", rev: res.room.rev, opponent: s.opponent, state: res.room.game, sans: res.room.sans, last: res.room.last, refused: true };
+    }
+    const room = res.room;
+    return { type: "sync", rev: room.rev, opponent: s.opponent, state: room.game, sans: room.sans, last: room.last, ...eventFields(room) };
+  }
+
+  async function handle(msg) {
+    if (!msg || typeof msg.type !== "string") return err("bad_request", "Bad request.");
+    if (msg.type === "create") return create();
+    if (msg.type === "watch") return watch(msg.code, msg.cid);
+    if (msg.type === "check") return check(msg.code, msg.cid);
+    if (msg.type === "join") return join(msg.code, msg.cid, msg.as);
+    if (msg.type === "poll") return poll(msg);
+    if (msg.type === "move") {
+      return act(msg, (room, seat) => {
+        const info = applyMove(room, seat, msg.move);
+        if (!info) return null;
+        room.last = { rev: room.rev + 1, kind: "move", data: info };
+        return info;
       });
-      return;
     }
-
-    let seat = null;
-    if (as === "w" || as === "b") {
-      // The board page asks for its own seat, including when reclaiming it.
-      if (room.players[as]) {
-        send(conn, { type: "error", reason: "seat_taken", message: "That seat is already taken." });
-        return;
+    if (msg.type === "cash") {
+      return act(msg, (room, seat) => {
+        const info = applyCash(room, seat, msg.from);
+        if (!info) return null;
+        room.last = { rev: room.rev + 1, kind: "cash", data: info };
+        return info;
+      });
+    }
+    if (msg.type === "new") {
+      return act(msg, (room) => {
+        // Only reset on top of the position the requester was looking at, so a
+        // double press does not wipe the fresh game.
+        if (room.rev !== msg.rev) return null;
+        room.game = snapshot(Chess.newGame());
+        room.sans = [];
+        room.last = { rev: room.rev + 1, kind: "new", data: null };
+        return { reset: true };
+      });
+    }
+    if (msg.type === "leave") {
+      const code = cleanCode(msg.code);
+      const cid = cleanId(msg.cid);
+      for (const seat of SEATS) {
+        const p = await store.get(presKey(code, seat));
+        if (p === cid) await store.del(presKey(code, seat));
       }
-      seat = as;
-    } else if (!room.players.b) {
-      seat = "b";
-    } else if (!room.players.w) {
-      seat = "w";
-    } else {
-      send(conn, { type: "error", reason: "full", message: "That game already has two players." });
-      return;
+      return { type: "left" };
     }
-
-    if (conn.room) leave(conn);
-    detachWatcher(conn);
-    room.players[seat] = conn;
-    room.emptySince = null;
-    conn.room = room;
-    conn.seat = seat;
-
-    const other = room.players[seat === "w" ? "b" : "w"];
-    send(conn, { type: "joined", code, color: seat, opponent: !!other, state: snapshot(room.game) });
-    if (other) send(other, { type: "opponent", present: true });
-    // A friend has arrived at a room whose creator is still in the lobby.
-    if (seat === "b" && room.watcher && room.watcher !== conn) {
-      send(room.watcher, { type: "opponent", present: true });
-    }
+    return err("bad_request", "Unknown action.");
   }
 
-  function doMove(room, conn, seat, mv) {
-    const g = room.game;
-    const resync = () => send(conn, { type: "state", state: snapshot(g) });
-    if (Chess.isOver(g) || g.turn !== seat) return resync();
-    if (!mv || !Array.isArray(mv.from) || !Array.isArray(mv.to)) return resync();
-    const [fx, fy] = mv.from;
-    const [tx, ty] = mv.to;
-    if (!inRange(fx) || !inRange(fy) || !inRange(tx) || !inRange(ty)) return resync();
 
-    const matches = Chess.legalMoves(g, fx, fy).filter((m) => m.to[0] === tx && m.to[1] === ty);
-    if (matches.length === 0) return resync();
-
-    let move;
-    if (matches.length > 1 || matches[0].promo) {
-      // Promotion: the client tells us what the wheel landed on; we check the
-      // wheel's own odds rather than trusting a claimed probability.
-      move = matches.find((m) => m.promo === mv.promo);
-      if (!move) return resync();
-    } else {
-      move = matches[0];
-    }
-
-    const capture = move.capture
-      ? (move.ep ? [move.to[0], move.from[1]] : [move.to[0], move.to[1]])
-      : null;
-    const out = Chess.makeMove(g, move);
-    room.game = out.game;
-
-    const info = { by: seat, from: move.from.slice(), to: move.to.slice(), san: out.san, capture };
-    if (move.promo) {
-      const entry = WHEEL.find((e) => e.t === move.promo);
-      info.wheel = { t: move.promo, prob: entry ? entry.w / WHEEL_TOTAL : 0 };
-    }
-    broadcast(room, { type: "state", state: snapshot(room.game), move: info });
-  }
-
-  function doCash(room, conn, seat, from) {
-    const g = room.game;
-    const resync = () => send(conn, { type: "state", state: snapshot(g) });
-    if (Chess.isOver(g) || g.turn !== seat) return resync();
-    if (!Array.isArray(from) || !inRange(from[0]) || !inRange(from[1])) return resync();
-    const res = Chess.cashOut(g, from[0], from[1]);
-    if (!res.ok) return resync();
-    room.game = res.game;
-    broadcast(room, {
-      type: "state",
-      state: snapshot(room.game),
-      cash: {
-        by: seat,
-        from: [from[0], from[1]],
-        piece: res.piece,
-        place: res.place,
-        message: res.message,
-      },
-    });
-  }
-
-  function onMessage(conn, raw) {
-    let msg;
-    try {
-      msg = JSON.parse(raw);
-    } catch {
-      return;
-    }
-    if (!msg || typeof msg.type !== "string") return;
-
-    if (msg.type === "create") {
-      create(conn);
-      return;
-    }
-
-    if (msg.type === "check") {
-      check(conn, msg.code);
-      return;
-    }
-
-    if (msg.type === "join") {
-      join(conn, msg.code, msg.as);
-      return;
-    }
-
-    const room = conn.room;
-    if (!room) {
-      send(conn, { type: "error", reason: "no_room", message: "Join a game first." });
-      return;
-    }
-    room.touched = Date.now();
-
-    if (msg.type === "move") doMove(room, conn, conn.seat, msg.move);
-    else if (msg.type === "cash") doCash(room, conn, conn.seat, msg.from);
-    else if (msg.type === "new") {
-      room.game = Chess.newGame();
-      broadcast(room, { type: "state", state: snapshot(room.game), reset: true });
-    }
-  }
-
-  function prune() {
-    const now = Date.now();
-    for (const [code, room] of rooms) {
-      const idle = !room.players.w && !room.players.b && !room.watcher;
-      if (idle && room.emptySince && now - room.emptySince > ROOM_TTL) {
-        rooms.delete(code);
-      }
-    }
-  }
-
-  // Ping everyone; drop connections that did not pong since the last sweep.
-  function heartbeat() {
-    prune();
-    for (const conn of conns) {
-      if (!conn.alive) {
-        conn.finish();
-        continue;
-      }
-      conn.ping();
-    }
-  }
-
-  function attach(conn) {
-    conns.add(conn);
-    conn.on("message", (raw) => onMessage(conn, raw));
-    conn.on("close", () => {
-      conns.delete(conn);
-      leave(conn);
-    });
-  }
-
-  return {
-    attach,
-    heartbeat,
-    stats: () => ({ rooms: rooms.size, conns: conns.size }),
-  };
+  return { handle };
 }
+
+

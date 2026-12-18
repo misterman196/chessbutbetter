@@ -15,10 +15,11 @@ node serve.js
 ```
 
 Open http://localhost:8123 — `index.html` is the home page, the board lives at `game.html`
-(`http://localhost:8123/game.html`). The same server also hosts online play on a WebSocket at
-`/ws` (still zero dependencies); it prints your LAN address on startup so a friend on the same
-network can open it too. Any static server can serve the offline game (`python -m http.server`),
-but online play needs `node serve.js` or another host that can run it.
+(`http://localhost:8123/game.html`). Online play works through the same `POST /api/room` endpoint
+on this server (its rooms live in memory, and it prints your LAN address so a friend on the same
+network can open it too). It has no dependencies; on Vercel the same endpoint runs as the function
+`api/room.js` with rooms stored in Upstash Redis. Any static server can still serve the offline
+game (`python -m http.server`), just not online play.
 
 ## Online
 
@@ -27,13 +28,18 @@ but online play needs `node serve.js` or another host that can run it.
 - Your friend opens the same site, types the code under **Enter a code**, and plays Black.
   Both tabs move to the board by themselves.
 - Every move, promotion choice and cash-out is checked on the server with the same
-  `js/chess.js` rules, then broadcast to both players. Illegal or out-of-turn input is ignored
-  and the sender is re-synced.
+  `js/chess.js` rules, and both players sync from `POST /api/room` (a short poll while the tab is
+  visible, faster while a game is live). Illegal or out-of-turn input is ignored and the
+  sender is re-synced. A stale "new game" press cannot wipe a game that has moved on.
 - No undo or Mate 1 in online games. `N` asks the server for a fresh game for both sides.
-- If someone drops out, their seat stays open and the other player sees the code so they can
-  share it again; rejoining with the code (or just reconnecting the tab) reclaims the seat.
-- Rooms live in the server's memory, so restarting `node serve.js` clears them. Static hosts
-  such as GitHub Pages cannot run the WebSocket server.
+- Each tab owns its seat, so reloading or dropping off keeps your colour. If the other player
+  goes quiet for ~9 seconds their seat opens up again, and the remaining player sees the code
+  so it can be shared with someone else.
+- On Vercel, rooms live in Upstash Redis (the **Upstash for Redis** Marketplace integration
+  supplies `KV_REST_API_URL` / `KV_REST_API_TOKEN`) for 24 hours. Locally `node serve.js` keeps
+  them in memory; set `CHESS_STORE=redis` with those variables in the environment to use Redis
+  from local too. Without Redis credentials the function falls back to per-instance memory, which
+  works for one player testing but not between two tabs on a real deployment.
 
 ## Controls
 
@@ -53,7 +59,10 @@ but online play needs `node serve.js` or another host that can run it.
 - `js/promo.js` — wheel sectors, colour map, spin builder
 - `js/pieces.js` — loads the 12 sprites, crops to the shared alpha bounds
 - `js/main.js` — layout, canvas rendering, effects, input, game flow, online client
-- `js/ws.js` — minimal server-side WebSocket (RFC 6455) for Node, no npm package
-- `js/rooms.js` — online rooms: four-letter codes, two seats, server-side validation
+- `js/api.js` — tiny POST helper + per-tab id for the online client
+- `js/rooms.js` — online rooms: four-letter codes, two seats, server-side validation; works on
+  any key/value store with get/set/setNX/cas
+- `js/store.js` — the stores: in-process memory and Upstash Redis over REST
+- `api/room.js` — Vercel Function exposing the room service at `POST /api/room`
 - `assets/pieces/*.png` — original sprites
-- `serve.js` — zero-dependency static server + `/ws` endpoint for online play
+- `serve.js` — zero-dependency static server + `POST /api/room` for online play

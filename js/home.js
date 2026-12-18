@@ -1,6 +1,7 @@
 // Home page: create or join an online game. The server hands out a four-letter
-// code; both sides are then sent to game.html?code=CODE, which seats them and
-// plays the game over the same WebSocket.
+// code; both sides are then sent to game.html?code=CODE&as=w|b, which claims
+// the seat and plays over the same /api/room endpoint.
+import { api, clientId, Unreachable } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,33 +15,29 @@ const codeInput = $("codeInput");
 const joinBtn = $("joinBtn");
 const msgEl = $("onlineMsg");
 
+const UNREACHABLE = "Can't reach the game server. Try again in a moment.";
 const clean = (v) => String(v || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
-const UNREACHABLE =
-  "Can't reach the game server. Start it with `node serve.js` and open this page from there.";
+const cid = clientId();
 
-let socket = null;
-let created = null; // code we are hosting from this page, until the opponent joins
+let watchTimer = null;
+let created = null; // code we are hosting from this page until the opponent joins
+let busy = false;
 
-function setMsg(text) {
-  msgEl.textContent = text || "";
+const setMsg = (text) => { msgEl.textContent = text || ""; };
+
+function go(code, as) {
+  location.href = "game.html?code=" + encodeURIComponent(code) + "&as=" + as;
 }
 
-function wsURL() {
-  return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
-}
-
-function dropSocket() {
-  const old = socket;
-  socket = null;
-  if (old) {
-    try {
-      old.close();
-    } catch {}
-  }
+function stopWatch() {
+  clearTimeout(watchTimer);
+  watchTimer = null;
 }
 
 function resetCreate() {
+  stopWatch();
   created = null;
+  busy = false;
   createBtn.hidden = false;
   createBtn.disabled = false;
   createBtn.textContent = "Create a game";
@@ -48,84 +45,61 @@ function resetCreate() {
 }
 
 function failCreate(text) {
-  dropSocket();
   resetCreate();
   setMsg(text);
 }
 
-function failJoin(text) {
-  dropSocket();
-  joinBtn.disabled = false;
-  joinBtn.textContent = "Join";
-  setMsg(text);
-}
-
-function connect(handlers) {
-  dropSocket();
-  let ws;
+async function watch() {
+  if (!created) return;
+  const code = created;
   try {
-    ws = new WebSocket(wsURL());
-  } catch {
-    handlers.fail();
-    return;
-  }
-  socket = ws;
-  let opened = false;
-  ws.onopen = () => {
-    opened = true;
-    handlers.open(ws);
-  };
-  ws.onmessage = (e) => {
-    if (socket !== ws) return;
-    let msg;
-    try {
-      msg = JSON.parse(e.data);
-    } catch {
+    const r = await api({ type: "watch", code, cid });
+    if (created !== code) return;
+    if (!r.exists) {
+      failCreate("That game has expired. Create a new one.");
       return;
     }
-    handlers.message(msg, ws);
-  };
-  ws.onclose = () => {
-    if (socket !== ws) return;
-    socket = null;
-    if (!opened) handlers.fail();
-    else if (handlers.close) handlers.close();
-  };
+    if (r.opponent) {
+      created = null;
+      createStatus.textContent = "Opponent joined — taking you to the board…";
+      go(code, "w");
+      return;
+    }
+    watchTimer = setTimeout(watch, 1200);
+  } catch (err) {
+    if (created !== code) return;
+    if (err instanceof Unreachable) {
+      createStatus.textContent = "Lost touch with the server — retrying…";
+      watchTimer = setTimeout(watch, 2000);
+      return;
+    }
+    failCreate("Something went wrong. Try again.");
+  }
 }
 
-createBtn.addEventListener("click", () => {
+createBtn.addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
   setMsg("");
   createBtn.disabled = true;
   createBtn.textContent = "Making a code…";
-  created = null;
-  connect({
-    open: (ws) => ws.send(JSON.stringify({ type: "create" })),
-    message: (msg) => {
-      if (msg.type === "created" && msg.code) {
-        created = msg.code;
-        codeText.textContent = msg.code;
-        copyBtn.textContent = "Copy code";
-        createStatus.textContent = "Waiting for your opponent…";
-        createBtn.hidden = true;
-        createBtn.disabled = false;
-        createBtn.textContent = "Create a game";
-        codeBox.hidden = false;
-      } else if (msg.type === "opponent" && msg.present && created) {
-        const code = created;
-        created = null;
-        createStatus.textContent = "Opponent joined — taking you to the board…";
-        setTimeout(() => {
-          location.href = "game.html?code=" + encodeURIComponent(code) + "&as=w";
-        }, 300);
-      } else if (msg.type === "error") {
-        failCreate(msg.message || "Could not create a game.");
-      }
-    },
-    fail: () => failCreate(UNREACHABLE),
-    close: () => {
-      if (created) failCreate("The server closed the connection. Try again.");
-    },
-  });
+  try {
+    const r = await api({ type: "create", cid });
+    if (r.type !== "created" || !r.code) {
+      failCreate(r.message || "Could not create a game.");
+      return;
+    }
+    created = r.code;
+    codeText.textContent = r.code;
+    copyBtn.textContent = "Copy code";
+    createStatus.textContent = "Waiting for your opponent…";
+    createBtn.hidden = true;
+    busy = false;
+    codeBox.hidden = false;
+    watchTimer = setTimeout(watch, 1200);
+  } catch (err) {
+    failCreate(err instanceof Unreachable ? UNREACHABLE : "Could not create a game.");
+  }
 });
 
 copyBtn.addEventListener("click", async () => {
@@ -141,29 +115,35 @@ copyBtn.addEventListener("click", async () => {
   }, 1800);
 });
 
-joinForm.addEventListener("submit", (e) => {
+joinForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (busy) return;
   const code = clean(codeInput.value);
   if (code.length !== 4) {
     setMsg("Codes are four letters, like ABCD.");
     codeInput.focus();
     return;
   }
+  busy = true;
   setMsg("");
   joinBtn.disabled = true;
   joinBtn.textContent = "Joining…";
-  connect({
-    open: (ws) => ws.send(JSON.stringify({ type: "check", code })),
-    message: (msg) => {
-      if (msg.type === "found" && msg.code) {
-        location.href = "game.html?code=" + encodeURIComponent(msg.code) + "&as=b";
-      } else if (msg.type === "error") {
-        failJoin(msg.message || "Could not join that game.");
-      }
-    },
-    fail: () => failJoin(UNREACHABLE),
-    close: () => failJoin("The server closed the connection. Try again."),
-  });
+  try {
+    const r = await api({ type: "check", code, cid });
+    if (r.type === "found" && r.code) {
+      go(r.code, "b");
+      return;
+    }
+    busy = false;
+    joinBtn.disabled = false;
+    joinBtn.textContent = "Join";
+    setMsg(r.message || "Could not join that game.");
+  } catch (err) {
+    busy = false;
+    joinBtn.disabled = false;
+    joinBtn.textContent = "Join";
+    setMsg(err instanceof Unreachable ? UNREACHABLE : "Could not join that game.");
+  }
 });
 
 codeInput.addEventListener("input", () => {
