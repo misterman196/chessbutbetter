@@ -1,0 +1,1030 @@
+import * as Chess from "./chess.js";
+import { ITEMS } from "./chaos.js";
+import { loadPieces, drawPiece } from "./pieces.js";
+import { WHEEL, WHEEL_TOTAL, SECTORS, PIECE_COL, sectorArc, buildSpin } from "./promo.js";
+
+// Print-shop palette: warm paper, black ink, one oxblood accent. No glass,
+// no glow. Gold highlighter is the only loud thing on the board.
+const COL = {
+  paper: [0.945, 0.918, 0.843],
+  paper2: [0.902, 0.871, 0.784],
+  paperTop: [0.957, 0.933, 0.867],
+  ink: [0.086, 0.075, 0.063],
+  inkSoft: [0.40, 0.365, 0.31],
+  ox: [0.56, 0.17, 0.12],
+  light: [0.933, 0.902, 0.8],
+  dark: [0.44, 0.525, 0.435],
+  sel: [0.96, 0.82, 0.35, 0.62],
+  last: [0.96, 0.82, 0.35, 0.3],
+  check: [0.72, 0.22, 0.15, 0.7],
+  dot: [0.086, 0.075, 0.063, 0.34],
+};
+
+const CASH = { q: 9, r: 5, b: 3, n: 3 };
+const PIECE_NAMES = { p: "Pawn", r: "Rook", n: "Knight", b: "Bishop", q: "Queen", k: "King" };
+const SERIF = 'Georgia, "Times New Roman", Times, serif';
+const MONO = '"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace';
+
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+const view = { w: 1, h: 1, dpr: 1 };
+
+let L = null;
+let game = Chess.newGame();
+let inv = emptyInv();
+let sel = null;
+let selMoves = [];
+let fx = [];
+let toast = null;
+let promo = null;
+let lastPromoRot = null;
+let hover = null;
+let pointer = { x: -1, y: -1 };
+
+// ---------- helpers ----------
+
+const rgb = (c, a) =>
+  a === undefined || c.length === 4
+    ? `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${c[3] ?? 1})`
+    : `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
+
+const fill = (c, a) => { ctx.fillStyle = rgb(c, a); };
+
+function setFont(px, weight = 400, family = SERIF, style = "", ls = 0) {
+  ctx.font = `${style ? style + " " : ""}${weight} ${px}px ${family}`;
+  ctx.letterSpacing = ls ? `${ls}px` : "0px";
+}
+
+function textW(text, px, weight = 400, family = SERIF, style = "", ls = 0) {
+  setFont(px, weight, family, style, ls);
+  return ctx.measureText(text).width;
+}
+
+function fitPx(text, px, maxW, weight = 400, family = SERIF, style = "", ls = 0) {
+  let size = px;
+  for (let i = 0; i < 4; i++) {
+    const w = textW(text, size, weight, family, style, ls);
+    if (w <= maxW || w <= 0) return size;
+    size = Math.max(8, Math.floor((size * maxW) / w * 0.98));
+  }
+  return size;
+}
+
+function textAt(text, px, x, y, c, weight = 400, align = "left", family = SERIF, style = "", ls = 0) {
+  setFont(px, weight, family, style, ls);
+  ctx.fillStyle = rgb(c);
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.letterSpacing = "0px";
+}
+
+const isLight = (x, y) => (x + y) % 2 === 1;
+
+function inside(r, x, y) {
+  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
+const sqPos = (x, y) => [L.x + (x - 1) * L.sq, L.y + (y - 1) * L.sq];
+
+// 1x5 inventory per side. Slots hold ability items; nothing fires on capture.
+function emptyInv() {
+  return { w: Array(5).fill(null), b: Array(5).fill(null) };
+}
+
+function snapshotInv() {
+  const bag = (b) => b.map((it) => (it ? { ...it, age: 99 } : null));
+  return { w: bag(inv.w), b: bag(inv.b) };
+}
+
+function addLoot(side) {
+  const bag = inv[side];
+  const slot = bag.findIndex((it) => !it);
+  if (slot === -1) return;
+  const pick = ITEMS[Math.floor(Math.random() * ITEMS.length)];
+  bag[slot] = { id: pick.id, name: pick.name, age: 0 };
+}
+
+// ---------- layout ----------
+
+function layout() {
+  const W = view.w, H = view.h;
+  const top = Math.max(46, Math.floor(H * 0.09));
+  const wide = W > (H - top) * 1.25;
+  const panelW = wide ? Math.floor(W * 0.27) : 0;
+  const areaW = W - panelW;
+
+  // inventory tray band under the board
+  const rowH = Math.max(16, Math.min(30, Math.round(H * 0.038)));
+  const vgap = Math.max(4, Math.round(rowH * 0.3));
+  const trayH = rowH * 2 + vgap * 3;
+
+  const areaH = H - top - trayH;
+  let sq = Math.floor(Math.min(areaW, areaH) / 8);
+  if (sq < 8) sq = 8;
+  const size = sq * 8;
+  const bx = Math.floor((areaW - size) / 2);
+  const by = top + Math.floor((areaH - size) / 2);
+
+  const labW = Math.round(rowH * 1.75);
+  const cgap = Math.max(3, Math.round(rowH * 0.18));
+  const cellW = Math.max(8, Math.floor((size - labW - cgap * 4) / 5));
+  const tray = {
+    x: bx, y: by + size + vgap,
+    labW, rowH, cgap, vgap, cellW, step: cellW + cgap,
+  };
+
+  const bw = Math.max(56, Math.floor(W * 0.11));
+  const bh = Math.max(28, Math.floor(top * 0.62));
+  const gap = Math.max(6, Math.floor(W * 0.012));
+  const btY = Math.floor((top - bh) / 2);
+  const newX = W - bw - gap;
+  const mateX = newX - bw - gap;
+  const cashX = Math.max(4, mateX - bw - gap);
+
+  return {
+    W, H, top, wide,
+    panelW, panelX: areaW,
+    x: bx, y: by, sq, size, tray,
+    newR: { x: newX, y: btY, w: bw, h: bh },
+    mateR: { x: mateX, y: btY, w: bw, h: bh },
+    cashR: { x: cashX, y: btY, w: bw, h: bh },
+    fontS: Math.max(11, Math.floor(H * 0.025)),
+    fontM: Math.max(12, Math.floor(H * 0.032)),
+    fontB: Math.max(16, Math.floor(H * 0.05)),
+  };
+}
+
+// ---------- state queries ----------
+
+function lockActive() {
+  const lock = game.lock;
+  return !!lock && lock.side === game.turn && !Chess.isOver(game);
+}
+
+function fixLock() {
+  const lock = game.lock;
+  if (!lock) return;
+  const p = game.board[lock.y][lock.x];
+  if (!p || p.c !== lock.side) {
+    game.lock = null;
+    return;
+  }
+  if (lock.side === game.turn && Chess.legalMoves(game, lock.x, lock.y).length === 0) {
+    game.lock = null;
+  }
+}
+
+function canCash() {
+  if (!sel || Chess.isOver(game)) return false;
+  const p = game.board[sel.y][sel.x];
+  if (!p || p.c !== game.turn || !CASH[p.t]) return false;
+  const lock = game.lock;
+  if (lock && lock.side === game.turn && !(sel.x === lock.x && sel.y === lock.y)) return false;
+  return true;
+}
+
+function statusText() {
+  let txt;
+  if (game.status === "checkmate") {
+    txt = game.winner === "w" ? "Checkmate — White wins" : "Checkmate — Black wins";
+  } else if (game.status === "stalemate") {
+    txt = "Stalemate — draw";
+  } else if (game.status === "draw") {
+    txt = "Draw";
+  } else if (game.status === "check") {
+    txt = (game.turn === "w" ? "White" : "Black") + " is in check";
+  } else {
+    txt = (game.turn === "w" ? "White" : "Black") + " to move";
+  }
+  const lock = game.lock;
+  if (lock && lock.side === game.turn && !Chess.isOver(game)) {
+    const p = game.board[lock.y][lock.x];
+    if (p) {
+      txt += " · only the " + (PIECE_NAMES[p.t] || "piece").toLowerCase() + " on " +
+        Chess.FILES[lock.x - 1] + String(9 - lock.y) + " (" + lock.turns + ")";
+    }
+  }
+  return txt;
+}
+
+function resultInfo() {
+  if (game.status === "checkmate") {
+    return ["Checkmate", game.winner === "w" ? "White wins" : "Black wins"];
+  }
+  if (game.status === "stalemate") return ["Stalemate", "Draw"];
+  if (game.status === "draw") return ["Draw", "Insufficient material"];
+  return null;
+}
+
+// ---------- drawing ----------
+
+function drawButton(r, label, kind) {
+  const hot = pointer.x >= 0 && inside(r, pointer.x, pointer.y);
+  let bg, fg, stroke;
+  if (kind === "solid") {
+    bg = hot ? COL.ox : COL.ink; fg = COL.paper; stroke = bg;
+  } else if (kind === "accent") {
+    bg = hot ? COL.ink : COL.ox; fg = COL.paper; stroke = bg;
+  } else if (kind === "off") {
+    bg = null; fg = COL.inkSoft; stroke = [0.086, 0.075, 0.063, 0.32];
+  } else {
+    bg = hot ? COL.ink : null; fg = hot ? COL.paper : COL.ink; stroke = COL.ink;
+  }
+
+  if (bg) { fill(bg); ctx.fillRect(r.x, r.y, r.w, r.h); }
+  fill(stroke);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = ctx.fillStyle;
+  ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
+
+  const px = fitPx(label, Math.max(10, Math.round(L.top * 0.2)), r.w * 0.68, 600, MONO, "", 1.4);
+  textAt(label, px, r.x + r.w / 2 + 0.7, r.y + r.h / 2, fg, 600, "center", MONO, "", 1.4);
+}
+
+function drawTopBar() {
+  fill(COL.paperTop);
+  ctx.fillRect(0, 0, L.W, L.top);
+  fill(COL.ink);
+  ctx.fillRect(0, L.top - 2, L.W, 2);
+
+  const pad = Math.floor(L.top * 0.36);
+  const midY = L.top / 2;
+  const titlePx = Math.round(L.top * 0.46);
+
+  textAt("Chess", titlePx, pad, midY + 1, COL.ink, 700);
+  const tw = textW("Chess", titlePx, 700);
+  const subPx = Math.round(L.top * 0.21);
+  const sub = "but better";
+  textAt(sub, subPx, pad + tw + subPx * 0.7, midY + titlePx * 0.2, COL.ox, 400, "left", SERIF, "italic");
+  const subW = textW(sub, subPx, 400, SERIF, "italic");
+  const titleEnd = pad + tw + subPx * 0.7 + subW + pad;
+
+  const rightEdge = L.cashR.x - L.H * 0.025;
+  const avail = rightEdge - titleEnd;
+  if (avail > 60) {
+    const txt = statusText();
+    const px = fitPx(txt, Math.round(L.top * 0.3), avail, 400, SERIF, "italic");
+    textAt(txt, px, titleEnd + avail / 2, midY + 1, COL.ink, 400, "center", SERIF, "italic");
+  }
+
+  drawButton(L.cashR, "CASH", canCash() ? "accent" : "off");
+  drawButton(L.mateR, "MATE 1", "ghost");
+  drawButton(L.newR, "NEW", "solid");
+}
+
+function drawBoard() {
+  for (let y = 1; y <= 8; y++) {
+    for (let x = 1; x <= 8; x++) {
+      const [px, py] = sqPos(x, y);
+      fill(isLight(x, y) ? COL.light : COL.dark);
+      ctx.fillRect(px, py, L.sq, L.sq);
+    }
+  }
+
+  if (hover && !promo) {
+    const [px, py] = sqPos(hover[0], hover[1]);
+    ctx.strokeStyle = rgb([0.086, 0.075, 0.063], 0.34);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px + 1, py + 1, L.sq - 2, L.sq - 2);
+  }
+
+  if (game.lastMove) {
+    fill(COL.last);
+    for (const p of [game.lastMove.from, game.lastMove.to]) {
+      const [px, py] = sqPos(p[0], p[1]);
+      ctx.fillRect(px, py, L.sq, L.sq);
+    }
+  }
+
+  if (game.status === "check" || game.status === "checkmate") {
+    const k = Chess.findKing(game, game.turn);
+    if (k) {
+      fill(COL.check);
+      const [px, py] = sqPos(k[0], k[1]);
+      ctx.fillRect(px, py, L.sq, L.sq);
+    }
+  }
+
+  if (sel) {
+    fill(COL.sel);
+    const [px, py] = sqPos(sel.x, sel.y);
+    ctx.fillRect(px, py, L.sq, L.sq);
+  }
+
+  for (let y = 1; y <= 8; y++) {
+    for (let x = 1; x <= 8; x++) {
+      const p = game.board[y][x];
+      if (p) {
+        const [px, py] = sqPos(x, y);
+        drawPiece(ctx, p.t, p.c, px, py, L.sq);
+      }
+    }
+  }
+
+  if (lockActive()) {
+    const [px, py] = sqPos(game.lock.x, game.lock.y);
+    fill(COL.ox);
+    ctx.lineWidth = Math.max(2, L.sq * 0.065);
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.strokeRect(px + 2.5, py + 2.5, L.sq - 5, L.sq - 5);
+  }
+
+  for (const m of selMoves) {
+    const [px, py] = sqPos(m.to[0], m.to[1]);
+    const cx = px + L.sq / 2, cy = py + L.sq / 2;
+    fill(COL.dot);
+    if (m.capture) {
+      ctx.lineWidth = Math.max(2, L.sq * 0.065);
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.beginPath();
+      ctx.arc(cx, cy, L.sq * 0.41, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, L.sq * 0.125, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  fill(COL.ink);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = ctx.fillStyle;
+  ctx.strokeRect(L.x + 1, L.y + 1, L.size - 2, L.size - 2);
+
+  const fs = Math.max(10, Math.round(L.sq * 0.17));
+  for (let x = 1; x <= 8; x++) {
+    const [px, py] = sqPos(x, 8);
+    const c = isLight(x, 8) ? COL.ink : COL.paper;
+    textAt(Chess.FILES[x - 1], fs, px + 5, py + L.sq - fs * 0.7, c, 600, "left", MONO);
+  }
+  for (let y = 1; y <= 8; y++) {
+    const [px, py] = sqPos(1, y);
+    const c = isLight(1, y) ? COL.ink : COL.paper;
+    textAt(String(9 - y), fs, px + 5, py + fs * 0.8, c, 600, "left", MONO);
+  }
+}
+
+function drawPanel() {
+  if (!L.wide) return;
+  fill(COL.paper2);
+  ctx.fillRect(L.panelX, L.top, L.panelW, L.H - L.top);
+  fill(COL.ink);
+  ctx.fillRect(L.panelX, L.top, 1.5, L.H - L.top);
+
+  const pad = Math.floor(L.panelW * 0.075);
+  const x = L.panelX + pad;
+  let y = L.top + pad * 1.1;
+
+  textAt("MOVES", 11, x, y, COL.ox, 700, "left", MONO, "", 2);
+  y += 14;
+  fill(COL.ink);
+  ctx.fillRect(x, y, L.panelW - pad * 2, 1);
+  y += 10;
+
+  const lh = L.fontS * 1.7;
+  const colW = (L.panelW - pad * 2) / 2;
+  const hist = game.history;
+  const lastRow = Math.ceil(hist.length / 2);
+  const maxRows = Math.max(1, Math.floor((L.H - y - pad - 34) / lh));
+  const firstRow = Math.max(0, lastRow - maxRows);
+
+  for (let row = firstRow; row < lastRow; row++) {
+    const wy = y + (row - firstRow) * lh + lh / 2;
+    textAt(String(row + 1) + ".", L.fontS, x, wy, COL.inkSoft, 400, "left", MONO);
+    const wMove = hist[row * 2];
+    const bMove = hist[row * 2 + 1];
+    if (wMove) textAt(wMove.san, L.fontS, x + colW * 0.34, wy, COL.ink, 400, "left", MONO);
+    if (bMove) textAt(bMove.san, L.fontS, x + colW * 1.08, wy, COL.ink, 400, "left", MONO);
+  }
+
+  if (hist.length === 0) {
+    textAt("No moves yet.", L.fontS, x, y + lh / 2, COL.inkSoft, 400, "left", SERIF, "italic");
+  }
+
+  const hintY = L.H - pad - 6;
+  fill(COL.ink, 0.18);
+  ctx.fillRect(x, hintY - 16, L.panelW - pad * 2, 1);
+  textAt("N new · U undo · C cash", Math.max(10, L.fontS * 0.86), x, hintY, COL.inkSoft, 400, "left", MONO);
+}
+
+function drawInventory() {
+  const I = L.tray;
+  const rows = [["b", "BLACK"], ["w", "WHITE"]];
+  for (let r = 0; r < rows.length; r++) {
+    const [side, label] = rows[r];
+    const y = I.y + r * (I.rowH + I.vgap);
+    const lf = fitPx(label, Math.max(8, Math.round(I.rowH * 0.44)), I.labW - 2, 700, MONO, "", 0.8);
+    textAt(label, lf, I.x, y + I.rowH / 2 + 0.5, COL.ink, 700, "left", MONO, "", 0.8);
+
+    for (let i = 0; i < 5; i++) {
+      const cx = I.x + I.labW + i * I.step;
+      const item = inv[side][i];
+      if (!item) {
+        ctx.strokeStyle = rgb(COL.ink, 0.26);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx + 0.5, y + 0.5, I.cellW - 1, I.rowH - 1);
+        ctx.fillStyle = rgb(COL.ink, 0.22);
+        ctx.beginPath();
+        ctx.arc(cx + I.cellW / 2, y + I.rowH / 2, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+
+      fill(COL.paperTop);
+      ctx.fillRect(cx, y, I.cellW, I.rowH);
+      if (item.age < 0.9) {
+        const k = 1 - item.age / 0.9;
+        fill([COL.sel[0], COL.sel[1], COL.sel[2], 0.85 * k]);
+        ctx.fillRect(cx, y, I.cellW, I.rowH);
+      }
+      fill(COL.ink);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.strokeRect(cx + 0.75, y + 0.75, I.cellW - 1.5, I.rowH - 1.5);
+      fill(COL.ox);
+      ctx.fillRect(cx + 1.5, y + 1.5, Math.max(2.5, I.rowH * 0.14), I.rowH - 3);
+
+      const f = fitPx(item.name, Math.max(8, Math.round(I.rowH * 0.5)), I.cellW - 12, 700, MONO);
+      textAt(item.name, f, cx + I.cellW / 2 + 2, y + I.rowH / 2 + 0.5, COL.ink, 700, "center", MONO);
+    }
+  }
+}
+
+function drawResult() {
+  const info = resultInfo();
+  if (!info) return;
+  const [title, sub] = info;
+
+  // Paper veil over the board, then a plain editorial result block.
+  ctx.fillStyle = rgb(COL.paper, 0.86);
+  ctx.fillRect(L.x, L.y, L.size, L.size);
+
+  const cx = L.x + L.size / 2;
+  const cy = L.y + L.size / 2;
+  const maxW = L.size * 0.84;
+
+  const tPx = fitPx(title, Math.floor(L.size * 0.17), maxW, 700);
+  const sPx = fitPx(sub, Math.floor(L.size * 0.06), maxW, 400, SERIF, "italic");
+  const ruleW = Math.floor(L.size * 0.26);
+
+  const tY = cy - tPx * 0.42;
+  const sY = cy + sPx * 1.9;
+
+  textAt(title, tPx, cx, tY, COL.ox, 700, "center", SERIF);
+  fill(COL.ink);
+  ctx.fillRect(cx - ruleW / 2, cy + sPx * 0.85, ruleW, 2);
+  textAt(sub, sPx, cx, sY, COL.ink, 400, "center", SERIF, "italic");
+}
+
+function drawToast() {
+  if (!toast) return;
+  const k = toast.t / toast.life;
+  let a = 1;
+  if (k < 0.08) a = k / 0.08;
+  else if (k > 0.8) a = Math.max(0, (1 - k) / 0.2);
+
+  const f = fitPx(toast.text, L.fontM, L.size * 0.78, 700);
+  const tw = textW(toast.text, f, 700);
+  const padX = Math.floor(f * 0.8), padY = Math.floor(f * 0.62);
+  const bw = tw + padX * 2 + 10, bh = f + padY * 2;
+  const bx = Math.floor(L.x + (L.size - bw) / 2);
+  const by = Math.floor(L.y + L.size - bh - Math.max(10, L.sq * 0.22));
+
+  const cx = bx + bw / 2;
+  const cy = by + bh / 2;
+
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.011);
+  ctx.translate(-cx, -cy);
+
+  // hard offset shadow, paper ticket, ink rule, oxblood edge tab
+  ctx.fillStyle = rgb(COL.ink, 0.5);
+  ctx.fillRect(bx + 3, by + 3, bw, bh);
+  ctx.fillStyle = rgb(COL.paperTop);
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = rgb(COL.ink);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5);
+  ctx.fillStyle = rgb(COL.ox);
+  ctx.fillRect(bx + 1, by + 1, 6, bh - 2);
+
+  textAt(toast.text, f, bx + 6 + (bw - 6) / 2, cy + 1, COL.ink, 700, "center");
+
+  ctx.restore();
+}
+
+function pie(cx, cy, r, a0, a1) {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, r, a0, a1);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawPromoWheel() {
+  if (!promo) return;
+  const cx = L.x + L.size / 2;
+  const cy = L.y + L.size / 2;
+  const R = Math.min(L.size * 0.33, L.H * 0.26);
+  const settled = promo.phase === "done";
+
+  ctx.fillStyle = rgb(COL.paper, 0.88);
+  ctx.fillRect(0, 0, L.W, L.H);
+
+  // ink backing disc
+  fill(COL.ink);
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 1.16, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let i = 0; i < WHEEL.length; i++) {
+    const e = WHEEL[i];
+    const sec = SECTORS[i];
+    const c = PIECE_COL[e.t] || COL.dark;
+    const hot = settled && i === promo.idx;
+    const s = hot ? 1 : settled ? 0.62 : 0.82;
+    fill([c[0] * s, c[1] * s, c[2] * s, 1]);
+    const [a0, a1] = sectorArc(sec, promo.rot);
+    pie(cx, cy, R, a0, a1);
+  }
+
+  // thin ink dividers
+  ctx.strokeStyle = rgb(COL.ink);
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < WHEEL.length; i++) {
+    const a0 = SECTORS[i].a0 + promo.rot;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < WHEEL.length; i++) {
+    const e = WHEEL[i];
+    const sec = SECTORS[i];
+    const ang = sec.mid + promo.rot;
+    const hot = settled && i === promo.idx;
+    const gd = R * 0.66;
+    const gs = R * (hot ? 0.42 : 0.33);
+    const gx = cx + Math.cos(ang) * gd;
+    const gy = cy + Math.sin(ang) * gd;
+    drawPiece(ctx, e.t, promo.move.color, gx - gs / 2, gy - gs / 2, gs);
+
+    const pct = Math.floor((e.w / WHEEL_TOTAL) * 100 + 0.5) + "%";
+    const fpx = Math.max(10, Math.floor(R * 0.15));
+    const px = cx + Math.cos(ang) * R * 0.34;
+    const py = cy + Math.sin(ang) * R * 0.34;
+    textAt(pct, fpx, px, py, hot ? COL.ink : [0.086, 0.075, 0.063, 0.7], 700, "center", MONO);
+  }
+
+  // hub: paper disc with ink rule
+  fill(COL.paperTop);
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  fill(COL.ink);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = ctx.fillStyle;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.22, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // centre dot
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(2, R * 0.035), 0, Math.PI * 2);
+  ctx.fill();
+
+  if (settled) {
+    const sec = SECTORS[promo.idx];
+    const [a0, a1] = sectorArc(sec, promo.rot);
+    const pulse = 0.65 + 0.35 * Math.sin(promo.settled * 18);
+    ctx.strokeStyle = rgb(COL.ink, pulse);
+    ctx.lineWidth = Math.max(3, R * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R - 2, a0, a1);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // ink pointer dropping from above
+  const tipY = cy - R * 0.9;
+  fill(COL.ox);
+  ctx.beginPath();
+  ctx.moveTo(cx, tipY);
+  ctx.lineTo(cx - R * 0.14, tipY - R * 0.33);
+  ctx.lineTo(cx + R * 0.14, tipY - R * 0.33);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = rgb(COL.ink);
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // caption strip under the wheel
+  const text = settled
+    ? (PIECE_NAMES[promo.result] || promo.result).toUpperCase() + "  ·  " +
+      Math.floor(promo.prob * 100 + 0.5) + "%"
+    : "SPINNING";
+  const f = fitPx(text, Math.floor(R * 0.2), L.size * 0.6, 700, MONO, "", 2);
+  const tw = textW(text, f, 700, MONO, "", 2);
+  const padX = Math.floor(f * 0.9), padY = Math.floor(f * 0.7);
+  const bw = tw + padX * 2, bh = f + padY * 2;
+  const bx = Math.floor(cx - bw / 2);
+  let by = Math.floor(cy + R * 1.32 - bh / 2);
+  by = Math.min(by, L.H - bh - 8);
+  by = Math.max(by, 8);
+
+  ctx.fillStyle = rgb(COL.ink, 0.45);
+  ctx.fillRect(bx + 3, by + 3, bw, bh);
+  ctx.fillStyle = rgb(COL.paperTop);
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = rgb(COL.ink);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5);
+  textAt(text, f, bx + bw / 2 + 1, by + bh / 2, settled ? COL.ox : COL.ink, 700, "center", MONO, "", 2);
+}
+
+// ---------- effects ----------
+
+function spawnCapture(x, y) {
+  const cx = L.x + (x - 0.5) * L.sq, cy = L.y + (y - 0.5) * L.sq;
+  // One ink ring marks the square; no debris.
+  fx.push({ kind: "ring", x: cx, y: cy, t: 0, life: 0.36, s: L.sq });
+}
+
+function updateFX(dt) {
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const e = fx[i];
+    e.t += dt;
+    if (e.t >= e.life) fx.splice(i, 1);
+  }
+}
+
+function drawFX() {
+  for (const e of fx) {
+    const k = e.t / e.life;
+    fill([0.086, 0.075, 0.063, 0.7 * (1 - k)]);
+    ctx.lineWidth = Math.max(1, e.s * 0.06 * (1 - k));
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.s * (0.16 + 0.5 * k), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function say(text) {
+  toast = { text, t: 0, life: Math.max(2.2, text.length * 0.048) };
+}
+
+function clearFX() {
+  fx = [];
+  toast = null;
+}
+
+// ---------- moves ----------
+
+function clearSel() {
+  sel = null;
+  selMoves = [];
+}
+
+function doMove(move) {
+  let cap = game.board[move.to[1]][move.to[0]];
+  let capX = move.to[0], capY = move.to[1];
+  if (!cap && move.ep) {
+    cap = game.board[move.from[1]][move.to[0]];
+    capX = move.to[0];
+    capY = move.from[1];
+  }
+  const invBefore = snapshotInv();
+  const res = Chess.makeMove(game, move);
+  game = res.game;
+  const entry = game.history[game.history.length - 1];
+  if (entry) entry.invBefore = invBefore;
+
+  // Captures pocket an ability item in the mover's inventory. Nothing fires.
+  if (cap) {
+    spawnCapture(capX, capY);
+    addLoot(move.color);
+  }
+
+  const lock = game.lock;
+  if (lock && lock.side === move.color) {
+    if (move.from[0] === lock.x && move.from[1] === lock.y) {
+      lock.x = move.to[0];
+      lock.y = move.to[1];
+    }
+    lock.turns -= 1;
+    if (lock.turns <= 0) game.lock = null;
+  }
+
+  fixLock();
+  clearSel();
+}
+
+function startPromotion(m) {
+  promo = buildSpin(m, lastPromoRot);
+}
+
+function finishPromotion() {
+  const p = promo;
+  if (!p) return;
+  promo = null;
+  lastPromoRot = p.rot;
+  const m = {
+    from: p.move.from, to: p.move.to, piece: p.move.piece, color: p.move.color,
+    capture: p.move.capture, promo: p.result,
+  };
+  const prevToast = toast;
+  doMove(m);
+  const label = "Wheel said " + (PIECE_NAMES[p.result] || p.result) +
+    " (" + Math.floor(p.prob * 100 + 0.5) + "%).";
+  if (toast && toast !== prevToast) {
+    toast.text = toast.text + " " + label;
+    toast.t = 0;
+  } else {
+    say(label);
+  }
+}
+
+function advancePromotion() {
+  if (!promo) return;
+  if (promo.phase === "spin") {
+    promo.rot = promo.endRot;
+    promo.t = promo.dur;
+    promo.phase = "done";
+    promo.settled = 0;
+  } else {
+    finishPromotion();
+  }
+}
+
+function updatePromotion(dt) {
+  if (!promo) return;
+  if (promo.phase === "spin") {
+    promo.t += dt;
+    const k = Math.min(1, promo.t / promo.dur);
+    const e = 1 - Math.pow(1 - k, 3);
+    promo.rot = promo.startRot + (promo.endRot - promo.startRot) * e;
+    if (k >= 1) {
+      promo.phase = "done";
+      promo.settled = 0;
+    }
+  } else {
+    promo.settled += dt;
+    if (promo.settled >= 0.8) finishPromotion();
+  }
+}
+
+function cashOut() {
+  if (Chess.isOver(game)) return;
+  if (!sel) { say("Pick a piece to cash out."); return; }
+  const p = game.board[sel.y][sel.x];
+  if (!p || p.c !== game.turn) return;
+  const count = CASH[p.t];
+  if (!count) {
+    say("The " + (PIECE_NAMES[p.t] || "piece").toLowerCase() + " has no cash value.");
+    return;
+  }
+  const lock = game.lock;
+  if (lock && lock.side === game.turn && !(sel.x === lock.x && sel.y === lock.y)) {
+    say("Only the bonded piece may act.");
+    return;
+  }
+
+  const empties = [];
+  for (let y = 1; y <= 8; y++) {
+    for (let x = 1; x <= 8; x++) {
+      if (!game.board[y][x] && !(x === sel.x && y === sel.y)) {
+        empties.push({ x, y, d: Math.max(Math.abs(x - sel.x), Math.abs(y - sel.y)) });
+      }
+    }
+  }
+  if (empties.length === 0) { say("No room to cash out."); return; }
+  empties.sort((a, b) => (a.d - b.d) || (a.y - b.y) || (a.x - b.x));
+
+  const prev = game;
+  const n = Chess.copy(prev);
+  n.history = prev.history.slice();
+  const place = Math.min(count, empties.length);
+  n.board[sel.y][sel.x] = null;
+  for (let i = 0; i < place; i++) {
+    const e = empties[i];
+    n.board[e.y][e.x] = { t: "p", c: p.c };
+  }
+  if (Chess.inCheck(n, p.c)) { say("That would expose your king."); return; }
+
+  if (p.t === "r") {
+    if (sel.y === 8 && sel.x === 1) n.castling.wq = false;
+    if (sel.y === 8 && sel.x === 8) n.castling.wk = false;
+    if (sel.y === 1 && sel.x === 1) n.castling.bq = false;
+    if (sel.y === 1 && sel.x === 8) n.castling.bk = false;
+  }
+  if (prev.turn === "b") n.fullmove += 1;
+  n.turn = prev.turn === "w" ? "b" : "w";
+  n.halfmove += 1;
+  const mark = Chess.recompute(n);
+  n.lastMove = { from: [sel.x, sel.y], to: [sel.x, sel.y], cash: true };
+  n.history.push({
+    state: prev,
+    move: { from: [sel.x, sel.y], to: [sel.x, sel.y], cash: true },
+    san: p.t.toUpperCase() + "=" + place + "P" + mark,
+    invBefore: snapshotInv(),
+  });
+
+  const cx = sel.x, cy = sel.y;
+  game = n;
+  clearSel();
+  clearFX();
+  fixLock();
+  spawnCapture(cx, cy);
+  say((PIECE_NAMES[piece.t] || "Piece") + " cashed out for " + place +
+    " pawn" + (place === 1 ? "" : "s") + ".");
+}
+
+// ---------- input ----------
+
+function toSquare(mx, my) {
+  const x = Math.floor((mx - L.x) / L.sq) + 1;
+  const y = Math.floor((my - L.y) / L.sq) + 1;
+  if (x >= 1 && x <= 8 && y >= 1 && y <= 8) return [x, y];
+  return null;
+}
+
+function clickBoard(x, y) {
+  if (sel) {
+    const matches = selMoves.filter((m) => m.to[0] === x && m.to[1] === y);
+    if (matches.length > 0) {
+      const m = matches[0];
+      if (m.promo && matches.length > 1) startPromotion(m);
+      else doMove(m);
+      return;
+    }
+  }
+  const p = game.board[y][x];
+  if (p && p.c === game.turn && !Chess.isOver(game)) {
+    fixLock();
+    if (lockActive() && !(x === game.lock.x && y === game.lock.y)) {
+      clearSel();
+      return;
+    }
+    if (sel && sel.x === x && sel.y === y) clearSel();
+    else {
+      sel = { x, y };
+      selMoves = Chess.legalMoves(game, x, y);
+    }
+  } else {
+    clearSel();
+  }
+}
+
+function newGame() {
+  game = Chess.newGame();
+  inv = emptyInv();
+  promo = null;
+  lastPromoRot = null;
+  clearSel();
+  clearFX();
+}
+
+function mate1() {
+  const g = Chess.newGame();
+  for (let y = 1; y <= 8; y++) for (let x = 1; x <= 8; x++) g.board[y][x] = null;
+  g.board[1][7] = { t: "k", c: "b" };
+  g.board[2][6] = { t: "p", c: "b" };
+  g.board[2][7] = { t: "p", c: "b" };
+  g.board[2][8] = { t: "p", c: "b" };
+  g.board[8][1] = { t: "r", c: "w" };
+  g.board[8][2] = { t: "k", c: "w" };
+  g.turn = "w";
+  g.castling = { wk: false, wq: false, bk: false, bq: false };
+  g.history = [];
+  g.status = "playing";
+  g.winner = null;
+  g.lastMove = null;
+  game = g;
+  inv = emptyInv();
+  promo = null;
+  clearSel();
+  clearFX();
+}
+
+function undo() {
+  if (game.history.length > 0) {
+    const entry = game.history[game.history.length - 1];
+    game = entry.state;
+    inv = entry.invBefore ? entry.invBefore : emptyInv();
+    promo = null;
+    clearSel();
+    clearFX();
+  }
+}
+
+function onPointerDown(e) {
+  if (e.button !== 0) return;
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left;
+  const my = e.clientY - r.top;
+
+  if (promo) { advancePromotion(); return; }
+  if (inside(L.newR, mx, my)) { newGame(); return; }
+  if (inside(L.mateR, mx, my)) { mate1(); return; }
+  if (inside(L.cashR, mx, my)) { cashOut(); return; }
+  const sq = toSquare(mx, my);
+  if (sq) clickBoard(sq[0], sq[1]);
+}
+
+function onPointerMove(e) {
+  const r = canvas.getBoundingClientRect();
+  pointer.x = e.clientX - r.left;
+  pointer.y = e.clientY - r.top;
+  const overButton = L && (inside(L.newR, pointer.x, pointer.y) ||
+    inside(L.mateR, pointer.x, pointer.y) || inside(L.cashR, pointer.x, pointer.y));
+  const sq = L && !promo ? toSquare(pointer.x, pointer.y) : null;
+  hover = sq;
+  canvas.style.cursor = overButton || (sq && !promo) ? "pointer" : "default";
+}
+
+function onKeyDown(e) {
+  if (e.repeat) return;
+  const k = e.key.toLowerCase();
+  if (promo) {
+    if (k === "escape" || k === " " || k === "enter") {
+      e.preventDefault();
+      advancePromotion();
+    }
+    return;
+  }
+  if (k === "escape") clearSel();
+  else if (k === "n") newGame();
+  else if (k === "u") undo();
+  else if (k === "c") cashOut();
+}
+
+// ---------- loop ----------
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  view.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  view.w = Math.max(1, Math.round(rect.width));
+  view.h = Math.max(1, Math.round(rect.height));
+  canvas.width = Math.round(view.w * view.dpr);
+  canvas.height = Math.round(view.h * view.dpr);
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  L = layout();
+  clearSel();
+  clearFX();
+}
+
+let lastT = 0;
+
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
+  lastT = now;
+
+  updateFX(dt);
+  updatePromotion(dt);
+  for (const side of ["w", "b"]) {
+    for (const it of inv[side]) if (it) it.age += dt;
+  }
+  if (toast) {
+    toast.t += dt;
+    if (toast.t >= toast.life) toast = null;
+  }
+
+  fill(COL.paper);
+  ctx.fillRect(0, 0, L.W, L.H);
+  drawBoard();
+  drawFX();
+  drawToast();
+  drawTopBar();
+  drawPanel();
+  drawInventory();
+  drawResult();
+  drawPromoWheel();
+
+  requestAnimationFrame(frame);
+}
+
+canvas.addEventListener("pointerdown", onPointerDown);
+canvas.addEventListener("pointermove", onPointerMove);
+canvas.addEventListener("pointerleave", () => {
+  pointer.x = -1;
+  pointer.y = -1;
+  hover = null;
+  canvas.style.cursor = "default";
+});
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+window.addEventListener("keydown", onKeyDown);
+window.addEventListener("resize", resize);
+
+resize();
+loadPieces().then(() => requestAnimationFrame((t) => { lastT = t; frame(t); }));
