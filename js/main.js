@@ -395,7 +395,8 @@ function layout() {
     ? top + Math.min(120, Math.max(8, Math.floor((areaH - size) / 2)))
     : top + Math.floor((areaH - size) / 2);
 
-  const labW = Math.round(rowH * (compact ? 1.85 : 1.75));
+  // Online has no label column: the single row is already your own tray.
+  const labW = net.active ? 0 : Math.round(rowH * (compact ? 1.85 : 1.75));
   const cgap = Math.max(3, Math.round(rowH * 0.18));
   const cellW = Math.max(8, Math.floor((size - labW - cgap * 4) / 5));
   const tray = {
@@ -795,13 +796,15 @@ function drawInventory() {
   // Online, each player only sees the tray they hold; the opponent's captures
   // are theirs to keep track of. Local play shares one screen, so both show.
   const rows = net.active
-    ? (net.color ? [[net.color, net.color === "w" ? "White" : "Black"]] : [])
+    ? (net.color ? [[net.color, null]] : [])
     : [["b", "Black"], ["w", "White"]];
   for (let r = 0; r < rows.length; r++) {
     const [side, label] = rows[r];
     const y = I.y + r * (I.rowH + I.vgap);
-    const lf = fitPx(label, Math.max(12, Math.round(I.rowH * 0.5)), I.labW - 4, 600, SANS);
-    textAt(label, lf, I.x, y + I.rowH / 2 + 0.5, COL.ink, 600, "left", SANS);
+    if (label) {
+      const lf = fitPx(label, Math.max(12, Math.round(I.rowH * 0.5)), I.labW - 4, 600, SANS);
+      textAt(label, lf, I.x, y + I.rowH / 2 + 0.5, COL.ink, 600, "left", SANS);
+    }
 
     for (let i = 0; i < 5; i++) {
       const cx = I.x + I.labW + i * I.step;
