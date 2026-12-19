@@ -375,12 +375,14 @@ function layout() {
   // Phones let the board use nearly the full width with a small margin.
   const areaW = compact ? W - edge * 2 : W - panelW;
 
-  // inventory tray band under the board
+  // inventory tray band under the board (online only shows your own row,
+  // local play shares the screen so both sides are shown)
   const rowH = compact
     ? Math.max(20, Math.min(26, Math.round(H * 0.03)))
     : Math.max(18, Math.min(30, Math.round(H * 0.038)));
   const vgap = Math.max(5, Math.round(rowH * 0.3));
-  const trayH = rowH * 2 + vgap * 3;
+  const trayRows = net.active ? 1 : 2;
+  const trayH = rowH * trayRows + vgap * (trayRows + 1);
 
   const areaH = H - top - trayH;
   let sq = Math.floor(Math.min(areaW, areaH) / 8);
@@ -790,7 +792,11 @@ function drawPanel() {
 
 function drawInventory() {
   const I = L.tray;
-  const rows = [["b", "Black"], ["w", "White"]];
+  // Online, each player only sees the tray they hold; the opponent's captures
+  // are theirs to keep track of. Local play shares one screen, so both show.
+  const rows = net.active
+    ? (net.color ? [[net.color, net.color === "w" ? "White" : "Black"]] : [])
+    : [["b", "Black"], ["w", "White"]];
   for (let r = 0; r < rows.length; r++) {
     const [side, label] = rows[r];
     const y = I.y + r * (I.rowH + I.vgap);

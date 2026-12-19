@@ -33,6 +33,8 @@ game (`python -m http.server`), just not online play.
   visible, faster while a game is live). Illegal or out-of-turn input is ignored and the
   sender is re-synced. A stale "new game" press cannot wipe a game that has moved on.
 - No undo or Mate 1 in online games. `N` asks the server for a fresh game for both sides.
+- The loot tray is private: online you only see the row for your own colour, so your opponent's
+  captures stay their business. Local games on one screen show both rows.
 - Each tab owns its seat, so reloading or dropping off keeps your colour. If the other player
   goes quiet for ~9 seconds their seat opens up again, and the remaining player sees the code
   so it can be shared with someone else.
