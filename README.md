@@ -25,7 +25,7 @@ game (`python -m http.server`), just not online play.
 
 - Home page → **Play online** → **Create a game**. You get a four-letter code (no I or O) and
   play White. Nothing happens on the board until your opponent joins.
-- Your friend opens the same site, types the code under **Enter a code**, and plays Black.
+- Your friend opens the same site, types the code under **Join a game**, and plays Black.
   Both tabs move to the board by themselves.
 - Every move, promotion choice and cash-out is checked on the server with the same
   `js/chess.js` rules, and both players sync from `POST /api/room` (a short poll while the tab is
@@ -43,7 +43,8 @@ game (`python -m http.server`), just not online play.
 
 ## Controls
 
-- Click a piece, click a highlighted square to move (or drag it).
+- Click or tap a piece, then a highlighted square to move (or drag it). On phones the top bar keeps
+  44px touch targets and the turn / status sits on its own line underneath.
 - `N` new game, `U` undo, `C` cash out, `Esc` deselect.
 - Mate 1 in the top bar loads the testing board (a mate-in-one position: Ra8#). It is not
   available in online games. The same board is shown at the bottom of the home page and links to

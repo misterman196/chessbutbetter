@@ -5,15 +5,19 @@ html, body {
   padding: 0;
   height: 100%;
   overflow: hidden;
-  background: #f1ead7;
-  color: #16130f;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: #f5f1e6;
+  color: #1b1916;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Phones: follow the visible viewport as the browser bars slide away, and
+   stay inside the safe area on notched phones in landscape. */
 body {
-  display: block;
+  height: 100vh;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   overscroll-behavior: none;
 }
 
@@ -24,6 +28,7 @@ body {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 noscript {
@@ -31,6 +36,8 @@ noscript {
   inset: 0;
   display: grid;
   place-items: center;
+  padding: 24px;
   font-size: 16px;
-  color: #a8bca8;
+  text-align: center;
+  color: #1b1916;
 }

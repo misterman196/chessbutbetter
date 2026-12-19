@@ -4,25 +4,30 @@ import { loadPieces, drawPiece } from "./pieces.js";
 import { WHEEL, WHEEL_TOTAL, SECTORS, PIECE_COL, sectorArc, buildSpin } from "./promo.js";
 import { api, clientId, Unreachable } from "./api.js";
 
-// Print-shop palette: warm paper, black ink, one oxblood accent. No glass,
-// no glow. Gold highlighter is the only loud thing on the board.
+// Palette matches the home page: warm paper, dark ink, deep green for the
+// main actions, a little oxblood for cash and errors. Flat, no hard shadows.
 const COL = {
-  paper: [0.945, 0.918, 0.843],
-  paper2: [0.902, 0.871, 0.784],
-  paperTop: [0.957, 0.933, 0.867],
-  ink: [0.086, 0.075, 0.063],
-  inkSoft: [0.40, 0.365, 0.31],
-  ox: [0.56, 0.17, 0.12],
-  light: [0.933, 0.902, 0.8],
-  dark: [0.44, 0.525, 0.435],
-  sel: [0.96, 0.82, 0.35, 0.62],
-  last: [0.96, 0.82, 0.35, 0.3],
-  check: [0.72, 0.22, 0.15, 0.7],
-  dot: [0.086, 0.075, 0.063, 0.34],
+  paper: [0.961, 0.945, 0.902],
+  paper2: [0.925, 0.902, 0.847],
+  paperTop: [0.984, 0.973, 0.945],
+  ink: [0.106, 0.098, 0.086],
+  inkSoft: [0.424, 0.400, 0.357],
+  green: [0.176, 0.322, 0.247],
+  greenDark: [0.137, 0.259, 0.196],
+  ox: [0.541, 0.200, 0.153],
+  oxDark: [0.45, 0.165, 0.125],
+  light: [0.929, 0.898, 0.824],
+  dark: [0.424, 0.518, 0.412],
+  sel: [0.914, 0.769, 0.353, 0.55],
+  last: [0.914, 0.769, 0.353, 0.28],
+  check: [0.72, 0.22, 0.15, 0.32],
+  dot: [0.106, 0.098, 0.086, 0.30],
+  line: [0.106, 0.098, 0.086, 0.16],
 };
 
 const PIECE_NAMES = { p: "Pawn", r: "Rook", n: "Knight", b: "Bishop", q: "Queen", k: "King" };
 const SERIF = 'Georgia, "Times New Roman", Times, serif';
+const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const MONO = '"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace';
 
 const canvas = document.getElementById("board");
@@ -217,9 +222,23 @@ function onlineStateLabel() {
   return "";
 }
 
+function onlineStateShort() {
+  if (net.status === "connecting") return "connecting";
+  if (net.status === "reconnecting") return "reconnecting";
+  if (net.status === "error") return net.error;
+  if (net.status === "playing" && net.opponent) return "playing";
+  if (net.status === "waiting") return "waiting";
+  return "";
+}
+
 function onlineStrip() {
-  const side = net.color === "w" ? "WHITE" : net.color === "b" ? "BLACK" : "…";
-  return "ONLINE · CODE " + net.code + " · YOU ARE " + side + " · " + onlineStateLabel();
+  const side = net.color === "w" ? "White" : net.color === "b" ? "Black" : "…";
+  return "Online · Code " + net.code + " · You are " + side + " · " + onlineStateLabel();
+}
+
+function onlineStripShort() {
+  const side = net.color === "w" ? "White" : net.color === "b" ? "Black" : "…";
+  return "Code " + net.code + " · " + side + " · " + onlineStateShort();
 }
 
 // Replace the local game with the server's snapshot. History states and the
@@ -265,6 +284,21 @@ const rgb = (c, a) =>
     : `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
 
 const fill = (c, a) => { ctx.fillStyle = rgb(c, a); };
+
+function roundRect(x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  if (ctx.roundRect) {
+    ctx.roundRect(x, y, w, h, rr);
+    return;
+  }
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
 
 function setFont(px, weight = 400, family = SERIF, style = "", ls = 0) {
   ctx.font = `${style ? style + " " : ""}${weight} ${px}px ${family}`;
@@ -327,27 +361,39 @@ function addLoot(side) {
 
 function layout() {
   const W = view.w, H = view.h;
-  // The top bar grows a thin strip in online games (code, seat, connection).
-  const barH = Math.max(46, Math.floor(H * 0.09));
-  const stripH = net.active ? Math.max(20, Math.min(26, Math.round(H * 0.03))) : 0;
-  const top = barH + stripH;
-  const wide = W > (H - top) * 1.25;
-  const panelW = wide ? Math.floor(W * 0.27) : 0;
-  const areaW = W - panelW;
+  // Phones get a shorter bar, a line for the turn/status under it, and
+  // slightly larger touch targets. Wider screens keep the status inline.
+  const compact = W < 620;
+  const barH = compact ? 56 : Math.max(54, Math.floor(H * 0.082));
+  const statusH = compact ? 32 : 0;
+  // Online games add a thin strip under the bar (code, seat, connection).
+  const stripH = net.active ? Math.max(24, Math.min(28, Math.round(H * 0.03))) : 0;
+  const top = barH + statusH + stripH;
+  const edge = compact ? 4 : Math.max(14, Math.floor(W * 0.02));
+  const wide = !compact && W > (H - top) * 1.25;
+  const panelW = wide ? Math.min(340, Math.floor(W * 0.28)) : 0;
+  // Phones let the board use nearly the full width with a small margin.
+  const areaW = compact ? W - edge * 2 : W - panelW;
 
   // inventory tray band under the board
-  const rowH = Math.max(16, Math.min(30, Math.round(H * 0.038)));
-  const vgap = Math.max(4, Math.round(rowH * 0.3));
+  const rowH = compact
+    ? Math.max(20, Math.min(26, Math.round(H * 0.03)))
+    : Math.max(18, Math.min(30, Math.round(H * 0.038)));
+  const vgap = Math.max(5, Math.round(rowH * 0.3));
   const trayH = rowH * 2 + vgap * 3;
 
   const areaH = H - top - trayH;
   let sq = Math.floor(Math.min(areaW, areaH) / 8);
   if (sq < 8) sq = 8;
   const size = sq * 8;
-  const bx = Math.floor((areaW - size) / 2);
-  const by = top + Math.floor((areaH - size) / 2);
+  const bx = compact ? Math.floor((W - size) / 2) : Math.floor((areaW - size) / 2);
+  // Phones sit the board just under the bar and keep the tray with it rather
+  // than floating both in the middle of a tall screen.
+  const by = compact
+    ? top + Math.min(120, Math.max(8, Math.floor((areaH - size) / 2)))
+    : top + Math.floor((areaH - size) / 2);
 
-  const labW = Math.round(rowH * 1.75);
+  const labW = Math.round(rowH * (compact ? 1.85 : 1.75));
   const cgap = Math.max(3, Math.round(rowH * 0.18));
   const cellW = Math.max(8, Math.floor((size - labW - cgap * 4) / 5));
   const tray = {
@@ -355,24 +401,26 @@ function layout() {
     labW, rowH, cgap, vgap, cellW, step: cellW + cgap,
   };
 
-  const bw = Math.max(56, Math.floor(W * 0.11));
-  const bh = Math.max(28, Math.floor(barH * 0.62));
-  const gap = Math.max(6, Math.floor(W * 0.012));
+  const gap = compact ? 6 : Math.max(8, Math.floor(W * 0.01));
+  const bw = compact
+    ? Math.min(88, Math.max(54, Math.floor((W - edge * 2 - gap * 2 - 84) / 3)))
+    : Math.max(68, Math.floor(W * 0.085));
+  const bh = compact ? 44 : Math.max(36, Math.min(42, Math.floor(barH * 0.64)));
   const btY = Math.floor((barH - bh) / 2);
-  const newX = W - bw - gap;
+  const newX = W - edge - bw;
   const mateX = newX - bw - gap;
-  const cashX = Math.max(4, mateX - bw - gap);
+  const cashX = mateX - bw - gap;
 
   return {
-    W, H, top, barH, stripH, wide,
-    panelW, panelX: areaW,
+    W, H, top, barH, statusH, stripH, compact, wide,
+    panelW, panelX: W - panelW,
     x: bx, y: by, sq, size, tray,
     newR: { x: newX, y: btY, w: bw, h: bh },
     mateR: { x: mateX, y: btY, w: bw, h: bh },
     cashR: { x: cashX, y: btY, w: bw, h: bh },
-    fontS: Math.max(11, Math.floor(H * 0.025)),
-    fontM: Math.max(12, Math.floor(H * 0.032)),
-    fontB: Math.max(16, Math.floor(H * 0.05)),
+    fontS: compact ? 14 : Math.max(14, Math.min(18, Math.round(H * 0.026))),
+    fontM: compact ? 15 : Math.max(15, Math.min(20, Math.round(H * 0.03))),
+    fontB: Math.max(18, Math.min(28, Math.floor(H * 0.05))),
   };
 }
 
@@ -451,93 +499,111 @@ function resultInfo() {
 
 function drawButton(r, label, kind) {
   const hot = pointer.x >= 0 && inside(r, pointer.x, pointer.y);
-  let bg, fg, stroke;
+  const radius = Math.min(9, r.h * 0.24);
+  let bg = null, fg = COL.ink, stroke = null;
   if (kind === "solid") {
-    bg = hot ? COL.ox : COL.ink; fg = COL.paper; stroke = bg;
+    bg = hot ? COL.greenDark : COL.green;
+    fg = COL.paperTop;
   } else if (kind === "accent") {
-    bg = hot ? COL.ink : COL.ox; fg = COL.paper; stroke = bg;
+    bg = hot ? COL.oxDark : COL.ox;
+    fg = COL.paperTop;
   } else if (kind === "off") {
-    bg = null; fg = COL.inkSoft; stroke = [0.086, 0.075, 0.063, 0.32];
+    stroke = [COL.ink[0], COL.ink[1], COL.ink[2], 0.16];
+    fg = COL.inkSoft;
   } else {
-    bg = hot ? COL.ink : null; fg = hot ? COL.paper : COL.ink; stroke = COL.ink;
+    stroke = hot ? COL.ink : [COL.ink[0], COL.ink[1], COL.ink[2], 0.3];
+    if (hot) bg = COL.paperTop;
+    fg = COL.ink;
   }
 
-  if (bg) { fill(bg); ctx.fillRect(r.x, r.y, r.w, r.h); }
-  fill(stroke);
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = ctx.fillStyle;
-  ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
+  if (bg) {
+    fill(bg);
+    roundRect(r.x, r.y, r.w, r.h, radius);
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = rgb(stroke);
+    ctx.lineWidth = 1;
+    roundRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, radius);
+    ctx.stroke();
+  }
 
-  const px = fitPx(label, Math.max(10, Math.round(L.top * 0.2)), r.w * 0.68, 600, MONO, "", 1.4);
-  textAt(label, px, r.x + r.w / 2 + 0.7, r.y + r.h / 2, fg, 600, "center", MONO, "", 1.4);
+  const px = fitPx(label, Math.max(13, Math.min(15, Math.round(r.h * 0.36))), r.w * 0.74, 600, SANS);
+  textAt(label, px, r.x + r.w / 2, r.y + r.h / 2 + 0.5, fg, 600, "center", SANS);
 }
 
 function drawTopBar() {
   const barH = L.barH;
   fill(COL.paperTop);
   ctx.fillRect(0, 0, L.W, barH);
-  if (L.stripH) {
-    fill(COL.paper2);
-    ctx.fillRect(0, barH, L.W, L.stripH);
-    fill(COL.ink, 0.22);
-    ctx.fillRect(0, barH, L.W, 1);
-  }
-  fill(COL.ink);
-  ctx.fillRect(0, L.top - 2, L.W, 2);
+  fill(COL.ink, 0.13);
+  ctx.fillRect(0, barH - 1, L.W, 1);
 
-  const pad = Math.floor(barH * 0.36);
+  const pad = L.compact ? 12 : Math.max(16, Math.floor(L.W * 0.02));
   const midY = barH / 2;
-  let titlePx = Math.round(barH * 0.46);
-  const sub = "but better";
-  let subPx = Math.round(barH * 0.21);
-  let tw = textW("Chess", titlePx, 700);
-  let subW = textW(sub, subPx, 400, SERIF, "italic");
-  let titleEnd = pad + tw + subPx * 0.7 + subW + pad;
-  // On narrow screens the buttons leave little room: shrink the wordmark to fit
-  // instead of letting it run under CASH.
-  const room = L.cashR.x - 2;
-  if (titleEnd > room) {
-    const k = Math.max(0.45, (room - pad) / (titleEnd - pad));
-    titlePx = Math.max(14, Math.floor(titlePx * k));
-    subPx = Math.max(8, Math.floor(subPx * k));
-    tw = textW("Chess", titlePx, 700);
-    subW = textW(sub, subPx, 400, SERIF, "italic");
-    titleEnd = pad + tw + subPx * 0.7 + subW + pad;
-  }
+  const brandPx = L.compact ? 21 : Math.max(20, Math.min(27, Math.round(barH * 0.42)));
+  const tw = textW("Chess", brandPx, 700);
+  const brandEnd = pad + tw;
+  textAt("Chess", brandPx, pad, midY + 0.5, COL.ink, 700);
 
-  textAt("Chess", titlePx, pad, midY + 1, COL.ink, 700);
-  textAt(sub, subPx, pad + tw + subPx * 0.7, midY + titlePx * 0.2, COL.ox, 400, "left", SERIF, "italic");
+  let titleEnd = brandEnd;
+  if (!L.compact) {
+    const subPx = Math.round(brandPx * 0.54);
+    const subW = textW("but better", subPx, 400, SERIF, "italic");
+    textAt("but better", subPx, brandEnd + subPx * 0.75, midY + brandPx * 0.2,
+      COL.green, 400, "left", SERIF, "italic");
+    titleEnd = brandEnd + subPx * 0.75 + subW;
+  }
 
   // the wordmark is the way home
-  L.homeR = { x: 0, y: 0, w: Math.min(titleEnd, room), h: barH };
-  if (!promo && pointer.x >= 0 && inside(L.homeR, pointer.x, pointer.y)) {
-    fill(COL.ox);
-    ctx.fillRect(pad, midY + titlePx * 0.5 + 3, titleEnd - pad * 2, 2);
+  const room = L.cashR.x - 8;
+  L.homeR = { x: 0, y: 0, w: Math.max(0, Math.min(titleEnd + pad, room)), h: barH };
+  if (!promo && pointer.x >= 0 && pointer.y >= 0 && inside(L.homeR, pointer.x, pointer.y)) {
+    fill(COL.green);
+    ctx.fillRect(pad, midY + brandPx * 0.56, Math.min(tw, Math.max(0, room - pad)), 2);
   }
 
-  const rightEdge = L.cashR.x - L.H * 0.025;
-  const avail = rightEdge - titleEnd;
-  if (avail > 60) {
+  drawButton(L.cashR, "Cash", canCash() ? "accent" : "off");
+  drawButton(L.mateR, "Mate 1", "ghost");
+  drawButton(L.newR, "New", "solid");
+
+  // On phones the turn / status line sits under the bar so the buttons and
+  // wordmark keep their size; on wide screens it sits between them.
+  let stripTop = barH;
+  if (L.compact) {
+    fill(COL.paperTop);
+    ctx.fillRect(0, barH, L.W, L.statusH);
+    fill(COL.ink, 0.08);
+    ctx.fillRect(0, barH + L.statusH - 1, L.W, 1);
     const txt = statusText();
-    const px = fitPx(txt, Math.round(barH * 0.3), avail, 400, SERIF, "italic");
-    textAt(txt, px, titleEnd + avail / 2, midY + 1, COL.ink, 400, "center", SERIF, "italic");
+    const px = fitPx(txt, 14, L.W - pad * 2, 500, SANS);
+    textAt(txt, px, L.W / 2, barH + L.statusH / 2 + 0.5, COL.ink, 500, "center", SANS);
+    stripTop = barH + L.statusH;
+  } else {
+    const avail = L.cashR.x - titleEnd - Math.max(28, L.W * 0.03);
+    if (avail > 60) {
+      const txt = statusText();
+      const px = fitPx(txt, Math.max(14, Math.min(19, Math.round(barH * 0.31))), avail, 500, SANS);
+      textAt(txt, px, (titleEnd + L.cashR.x) / 2, midY + 0.5, COL.ink, 500, "center", SANS);
+    }
   }
-
-  drawButton(L.cashR, "CASH", canCash() ? "accent" : "off");
-  drawButton(L.mateR, "MATE 1", "ghost");
-  drawButton(L.newR, "NEW", "solid");
 
   if (L.stripH) {
-    const sy = barH + L.stripH / 2 + 0.5;
+    const sy = stripTop + L.stripH / 2 + 0.5;
+    fill(COL.paper2);
+    ctx.fillRect(0, stripTop, L.W, L.stripH);
+    fill(COL.ink, 0.08);
+    ctx.fillRect(0, stripTop + L.stripH - 1, L.W, 1);
     const live = net.status === "playing" && net.opponent;
-    fill(live ? COL.ox : COL.inkSoft);
+    const bad = net.status === "error" || net.status === "reconnecting";
+    fill(bad ? COL.ox : live ? COL.green : COL.inkSoft);
     ctx.beginPath();
-    ctx.arc(pad + 4, sy, 3.2, 0, Math.PI * 2);
+    ctx.arc(pad + 4, sy, 3.5, 0, Math.PI * 2);
     ctx.fill();
-    const txt = onlineStrip();
+    const txt = L.compact ? onlineStripShort() : onlineStrip();
     const maxW = L.W - pad * 2 - 18;
-    const f = fitPx(txt, Math.max(10, Math.round(L.stripH * 0.5)), maxW, 600, MONO, "", 1.2);
-    textAt(txt, f, pad + 16, sy, COL.ink, 600, "left", MONO, "", 1.2);
+    const f = fitPx(txt, L.compact ? 12 : 13, maxW, 600, SANS);
+    textAt(txt, f, pad + 16, sy, COL.ink, 600, "left", SANS);
   }
 }
 
@@ -552,8 +618,8 @@ function drawBoard() {
 
   if (hover && !promo && !(drag && drag.active) && (!net.active || netCanMove())) {
     const [px, py] = sqPos(hover[0], hover[1]);
-    ctx.strokeStyle = rgb([0.086, 0.075, 0.063], 0.34);
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = rgb(COL.ink, 0.3);
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(px + 1, py + 1, L.sq - 2, L.sq - 2);
   }
 
@@ -588,6 +654,20 @@ function drawBoard() {
       fill([COL.sel[0], COL.sel[1], COL.sel[2], 0.85]);
       ctx.fillRect(px, py, L.sq, L.sq);
     }
+  }
+
+  // Edge coordinates sit on the board and under the pieces, so they only show
+  // through where a square is empty instead of printing over a rook's base.
+  const fs = Math.max(10, Math.round(L.sq * 0.15));
+  const cOnLight = [COL.ink[0], COL.ink[1], COL.ink[2], 0.7];
+  const cOnDark = [COL.paperTop[0], COL.paperTop[1], COL.paperTop[2], 0.86];
+  for (let x = 1; x <= 8; x++) {
+    const [px, py] = sqPos(x, 8);
+    textAt(Chess.FILES[x - 1], fs, px + 5, py + L.sq - fs * 0.72, isLight(x, 8) ? cOnLight : cOnDark, 600, "left", SANS);
+  }
+  for (let y = 1; y <= 8; y++) {
+    const [px, py] = sqPos(1, y);
+    textAt(String(9 - y), fs, px + 5, py + fs * 0.85, isLight(1, y) ? cOnLight : cOnDark, 600, "left", SANS);
   }
 
   for (let y = 1; y <= 8; y++) {
@@ -639,149 +719,139 @@ function drawBoard() {
     }
   }
 
-  fill(COL.ink);
-  ctx.lineWidth = 2;
+  fill(COL.ink, 0.85);
+  ctx.lineWidth = 1.5;
   ctx.strokeStyle = ctx.fillStyle;
-  ctx.strokeRect(L.x + 1, L.y + 1, L.size - 2, L.size - 2);
-
-  const fs = Math.max(10, Math.round(L.sq * 0.17));
-  for (let x = 1; x <= 8; x++) {
-    const [px, py] = sqPos(x, 8);
-    const c = isLight(x, 8) ? COL.ink : COL.paper;
-    textAt(Chess.FILES[x - 1], fs, px + 5, py + L.sq - fs * 0.7, c, 600, "left", MONO);
-  }
-  for (let y = 1; y <= 8; y++) {
-    const [px, py] = sqPos(1, y);
-    const c = isLight(1, y) ? COL.ink : COL.paper;
-    textAt(String(9 - y), fs, px + 5, py + fs * 0.8, c, 600, "left", MONO);
-  }
+  ctx.strokeRect(L.x + 0.75, L.y + 0.75, L.size - 1.5, L.size - 1.5);
 }
 
 function drawPanel() {
   if (!L.wide) return;
   fill(COL.paper2);
   ctx.fillRect(L.panelX, L.top, L.panelW, L.H - L.top);
-  fill(COL.ink);
-  ctx.fillRect(L.panelX, L.top, 1.5, L.H - L.top);
+  fill(COL.ink, 0.14);
+  ctx.fillRect(L.panelX, L.top, 1, L.H - L.top);
 
-  const pad = Math.floor(L.panelW * 0.075);
+  const pad = Math.floor(L.panelW * 0.08);
   const x = L.panelX + pad;
-  let y = L.top + pad * 1.1;
+  const inner = L.panelW - pad * 2;
+  let y = L.top + pad;
 
   if (net.active) {
-    textAt("ONLINE", 11, x, y, COL.ox, 700, "left", MONO, "", 2);
-    y += 24;
-    const cf = Math.round(L.fontB * 0.9);
-    textAt(net.code.split("").join(" "), cf, x - 2, y, COL.ink, 700, "left", MONO, "", 2);
-    y += cf * 0.62;
+    textAt("Online game", 13, x, y + 12, COL.inkSoft, 600, "left", SANS);
+    y += 22;
+    const cf = Math.round(L.fontB * 0.86);
+    textAt(net.code.split("").join(" "), cf, x - 2, y + cf, COL.ink, 700, "left", MONO);
+    y += cf + 10;
     const side = net.color === "w" ? "White" : net.color === "b" ? "Black" : "…";
     const line = "You are " + side + " · " + onlineStateLabel();
-    const lf = fitPx(line, Math.max(11, Math.round(L.fontS * 0.92)), L.panelW - pad * 2, 400, SERIF, "italic");
-    textAt(line, lf, x, y + 4, COL.inkSoft, 400, "left", SERIF, "italic");
-    y += 24;
-    fill(COL.ink, 0.18);
-    ctx.fillRect(x, y, L.panelW - pad * 2, 1);
-    y += 16;
+    const lf = fitPx(line, 14, inner, 500, SANS);
+    textAt(line, lf, x, y + 14, COL.ink, 500, "left", SANS);
+    y += 28;
+    fill(COL.ink, 0.12);
+    ctx.fillRect(x, y, inner, 1);
+    y += 18;
   }
 
-  textAt("MOVES", 11, x, y, COL.ox, 700, "left", MONO, "", 2);
-  y += 14;
-  fill(COL.ink);
-  ctx.fillRect(x, y, L.panelW - pad * 2, 1);
-  y += 10;
+  textAt("Moves", 13, x, y + 12, COL.inkSoft, 600, "left", SANS);
+  y += 22;
+  fill(COL.ink, 0.12);
+  ctx.fillRect(x, y, inner, 1);
+  y += 8;
 
-  const lh = L.fontS * 1.7;
-  const colW = (L.panelW - pad * 2) / 2;
+  const lh = Math.max(26, L.fontS * 1.8);
+  const colW = inner / 2;
   const hist = game.history;
   const lastRow = Math.ceil(hist.length / 2);
-  const maxRows = Math.max(1, Math.floor((L.H - y - pad - 34) / lh));
+  const hintH = 40;
+  const maxRows = Math.max(1, Math.floor((L.H - y - pad - hintH) / lh));
   const firstRow = Math.max(0, lastRow - maxRows);
 
   for (let row = firstRow; row < lastRow; row++) {
     const wy = y + (row - firstRow) * lh + lh / 2;
-    textAt(String(row + 1) + ".", L.fontS, x, wy, COL.inkSoft, 400, "left", MONO);
+    textAt(String(row + 1) + ".", L.fontS * 0.9, x, wy, COL.inkSoft, 400, "left", MONO);
     const wMove = hist[row * 2];
     const bMove = hist[row * 2 + 1];
-    if (wMove) textAt(wMove.san, L.fontS, x + colW * 0.34, wy, COL.ink, 400, "left", MONO);
-    if (bMove) textAt(bMove.san, L.fontS, x + colW * 1.08, wy, COL.ink, 400, "left", MONO);
+    if (wMove) textAt(wMove.san, L.fontS, x + colW * 0.36, wy, COL.ink, 600, "left", MONO);
+    if (bMove) textAt(bMove.san, L.fontS, x + colW * 1.1, wy, COL.ink, 600, "left", MONO);
   }
 
   if (hist.length === 0) {
-    textAt("No moves yet.", L.fontS, x, y + lh / 2, COL.inkSoft, 400, "left", SERIF, "italic");
+    textAt("No moves yet.", 14, x, y + lh / 2, COL.inkSoft, 400, "left", SANS);
   }
 
-  const hintY = L.H - pad - 6;
-  fill(COL.ink, 0.18);
-  ctx.fillRect(x, hintY - 16, L.panelW - pad * 2, 1);
-  textAt(
-    net.active ? "N new · C cash · title = home" : "N new · U undo · C cash",
-    Math.max(10, L.fontS * 0.86), x, hintY, COL.inkSoft, 400, "left", MONO
-  );
+  const hintY = L.H - pad - 12;
+  fill(COL.ink, 0.1);
+  ctx.fillRect(x, hintY - 24, inner, 1);
+  const hint = net.active ? "N new game · C cash out · click the title to go home" : "N new game · U undo · C cash out";
+  const hf = fitPx(hint, 12.5, inner, 400, SANS);
+  textAt(hint, hf, x, hintY, COL.inkSoft, 400, "left", SANS);
 }
 
 function drawInventory() {
   const I = L.tray;
-  const rows = [["b", "BLACK"], ["w", "WHITE"]];
+  const rows = [["b", "Black"], ["w", "White"]];
   for (let r = 0; r < rows.length; r++) {
     const [side, label] = rows[r];
     const y = I.y + r * (I.rowH + I.vgap);
-    const lf = fitPx(label, Math.max(8, Math.round(I.rowH * 0.44)), I.labW - 2, 700, MONO, "", 0.8);
-    textAt(label, lf, I.x, y + I.rowH / 2 + 0.5, COL.ink, 700, "left", MONO, "", 0.8);
+    const lf = fitPx(label, Math.max(12, Math.round(I.rowH * 0.5)), I.labW - 4, 600, SANS);
+    textAt(label, lf, I.x, y + I.rowH / 2 + 0.5, COL.ink, 600, "left", SANS);
 
     for (let i = 0; i < 5; i++) {
       const cx = I.x + I.labW + i * I.step;
       const item = inv[side][i];
+      const rad = Math.min(7, I.rowH * 0.28);
       if (!item) {
-        ctx.strokeStyle = rgb(COL.ink, 0.26);
+        ctx.strokeStyle = rgb([COL.ink[0], COL.ink[1], COL.ink[2], 0.13]);
         ctx.lineWidth = 1;
-        ctx.strokeRect(cx + 0.5, y + 0.5, I.cellW - 1, I.rowH - 1);
-        ctx.fillStyle = rgb(COL.ink, 0.22);
-        ctx.beginPath();
-        ctx.arc(cx + I.cellW / 2, y + I.rowH / 2, 1.4, 0, Math.PI * 2);
-        ctx.fill();
+        roundRect(cx + 0.5, y + 0.5, I.cellW - 1, I.rowH - 1, rad);
+        ctx.stroke();
         continue;
       }
 
       fill(COL.paperTop);
-      ctx.fillRect(cx, y, I.cellW, I.rowH);
+      roundRect(cx, y, I.cellW, I.rowH, rad);
+      ctx.fill();
       if (item.age < 0.9) {
         const k = 1 - item.age / 0.9;
         fill([COL.sel[0], COL.sel[1], COL.sel[2], 0.85 * k]);
-        ctx.fillRect(cx, y, I.cellW, I.rowH);
+        roundRect(cx, y, I.cellW, I.rowH, rad);
+        ctx.fill();
       }
-      fill(COL.ink);
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.strokeRect(cx + 0.75, y + 0.75, I.cellW - 1.5, I.rowH - 1.5);
+      ctx.strokeStyle = rgb([COL.ink[0], COL.ink[1], COL.ink[2], 0.45]);
+      ctx.lineWidth = 1;
+      roundRect(cx + 0.5, y + 0.5, I.cellW - 1, I.rowH - 1, rad);
+      ctx.stroke();
       fill(COL.ox);
-      ctx.fillRect(cx + 1.5, y + 1.5, Math.max(2.5, I.rowH * 0.14), I.rowH - 3);
+      roundRect(cx + 4, y + I.rowH * 0.24, 3, I.rowH * 0.52, 1.5);
+      ctx.fill();
 
-      const f = fitPx(item.name, Math.max(8, Math.round(I.rowH * 0.5)), I.cellW - 12, 700, MONO);
-      textAt(item.name, f, cx + I.cellW / 2 + 2, y + I.rowH / 2 + 0.5, COL.ink, 700, "center", MONO);
+      const f = fitPx(item.name, Math.max(11, Math.round(I.rowH * 0.5)), I.cellW - 16, 600, SANS);
+      textAt(item.name, f, cx + I.cellW / 2 + 3, y + I.rowH / 2 + 0.5, COL.ink, 600, "center", SANS);
     }
   }
 }
 
 function drawResultCard(title, sub) {
-  // Paper veil over the board, then a plain editorial result block.
-  ctx.fillStyle = rgb(COL.paper, 0.86);
+  // Soft paper veil over the board, then a plain centred result.
+  ctx.fillStyle = rgb(COL.paper, 0.9);
   ctx.fillRect(L.x, L.y, L.size, L.size);
 
   const cx = L.x + L.size / 2;
   const cy = L.y + L.size / 2;
   const maxW = L.size * 0.84;
 
-  const tPx = fitPx(title, Math.floor(L.size * 0.17), maxW, 700);
-  const sPx = fitPx(sub, Math.floor(L.size * 0.06), maxW, 400, SERIF, "italic");
-  const ruleW = Math.floor(L.size * 0.26);
+  const tPx = fitPx(title, Math.floor(L.size * 0.145), maxW, 700);
+  const sPx = fitPx(sub, Math.floor(L.size * 0.048), maxW, 500, SANS);
+  const ruleW = Math.floor(L.size * 0.08);
 
-  const tY = cy - tPx * 0.42;
-  const sY = cy + sPx * 1.9;
+  const tY = cy - tPx * 0.3;
+  const sY = cy + sPx * 2.4;
 
-  textAt(title, tPx, cx, tY, COL.ox, 700, "center", SERIF);
-  fill(COL.ink);
-  ctx.fillRect(cx - ruleW / 2, cy + sPx * 0.85, ruleW, 2);
-  textAt(sub, sPx, cx, sY, COL.ink, 400, "center", SERIF, "italic");
+  textAt(title, tPx, cx, tY, COL.ink, 700, "center", SERIF);
+  fill(COL.green);
+  ctx.fillRect(cx - ruleW / 2, cy + sPx * 0.9, ruleW, 2);
+  textAt(sub, sPx, cx, sY, COL.inkSoft, 500, "center", SANS);
 }
 
 function drawResult() {
@@ -799,37 +869,22 @@ function drawToast() {
   const k = toast.t / toast.life;
   let a = 1;
   if (k < 0.08) a = k / 0.08;
-  else if (k > 0.8) a = Math.max(0, (1 - k) / 0.2);
+  else if (k > 0.82) a = Math.max(0, (1 - k) / 0.18);
 
-  const f = fitPx(toast.text, L.fontM, L.size * 0.78, 700);
-  const tw = textW(toast.text, f, 700);
-  const padX = Math.floor(f * 0.8), padY = Math.floor(f * 0.62);
-  const bw = tw + padX * 2 + 10, bh = f + padY * 2;
+  const basePx = L.compact ? 14 : 16;
+  const f = fitPx(toast.text, basePx, L.size * 0.72, 600, SANS);
+  const tw = textW(toast.text, f, 600, SANS);
+  const padX = Math.round(f * 1.05), padY = Math.round(f * 0.68);
+  const bw = tw + padX * 2, bh = f + padY * 2;
   const bx = Math.floor(L.x + (L.size - bw) / 2);
-  const by = Math.floor(L.y + L.size - bh - Math.max(10, L.sq * 0.22));
-
-  const cx = bx + bw / 2;
-  const cy = by + bh / 2;
+  const by = Math.floor(L.y + L.size - bh - Math.max(12, L.sq * 0.28));
 
   ctx.save();
   ctx.globalAlpha = a;
-  ctx.translate(cx, cy);
-  ctx.rotate(-0.011);
-  ctx.translate(-cx, -cy);
-
-  // hard offset shadow, paper ticket, ink rule, oxblood edge tab
-  ctx.fillStyle = rgb(COL.ink, 0.5);
-  ctx.fillRect(bx + 3, by + 3, bw, bh);
-  ctx.fillStyle = rgb(COL.paperTop);
-  ctx.fillRect(bx, by, bw, bh);
-  ctx.strokeStyle = rgb(COL.ink);
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5);
-  ctx.fillStyle = rgb(COL.ox);
-  ctx.fillRect(bx + 1, by + 1, 6, bh - 2);
-
-  textAt(toast.text, f, bx + 6 + (bw - 6) / 2, cy + 1, COL.ink, 700, "center");
-
+  ctx.fillStyle = rgb(COL.ink, 0.92);
+  roundRect(bx, by, bw, bh, bh / 2);
+  ctx.fill();
+  textAt(toast.text, f, bx + bw / 2, by + bh / 2 + 0.5, COL.paperTop, 600, "center", SANS);
   ctx.restore();
 }
 
@@ -897,7 +952,7 @@ function drawPromoWheel() {
     const fpx = Math.max(10, Math.floor(R * 0.15));
     const px = cx + Math.cos(ang) * R * 0.34;
     const py = cy + Math.sin(ang) * R * 0.34;
-    textAt(pct, fpx, px, py, hot ? COL.ink : [0.086, 0.075, 0.063, 0.7], 700, "center", MONO);
+    textAt(pct, fpx, px, py, hot ? COL.ink : [COL.ink[0], COL.ink[1], COL.ink[2], 0.68], 600, "center", SANS);
   }
 
   // hub: paper disc with ink rule
@@ -943,28 +998,24 @@ function drawPromoWheel() {
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // caption strip under the wheel
+  // caption pill under the wheel
   const text = settled
-    ? (PIECE_NAMES[promo.result] || promo.result).toUpperCase() + "  ·  " +
+    ? (PIECE_NAMES[promo.result] || promo.result) + " · " +
       Math.floor(promo.prob * 100 + 0.5) + "%"
-    : "SPINNING";
-  const f = fitPx(text, Math.floor(R * 0.2), L.size * 0.6, 700, MONO, "", 2);
-  const tw = textW(text, f, 700, MONO, "", 2);
-  const padX = Math.floor(f * 0.9), padY = Math.floor(f * 0.7);
+    : "Spinning…";
+  const f = fitPx(text, Math.max(13, Math.floor(R * 0.24)), L.size * 0.6, 600, SANS);
+  const tw = textW(text, f, 600, SANS);
+  const padX = Math.floor(f * 1.1), padY = Math.floor(f * 0.7);
   const bw = tw + padX * 2, bh = f + padY * 2;
   const bx = Math.floor(cx - bw / 2);
   let by = Math.floor(cy + R * 1.32 - bh / 2);
   by = Math.min(by, L.H - bh - 8);
   by = Math.max(by, 8);
 
-  ctx.fillStyle = rgb(COL.ink, 0.45);
-  ctx.fillRect(bx + 3, by + 3, bw, bh);
-  ctx.fillStyle = rgb(COL.paperTop);
-  ctx.fillRect(bx, by, bw, bh);
-  ctx.strokeStyle = rgb(COL.ink);
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5);
-  textAt(text, f, bx + bw / 2 + 1, by + bh / 2, settled ? COL.ox : COL.ink, 700, "center", MONO, "", 2);
+  fill(settled ? COL.ox : COL.ink, 0.96);
+  roundRect(bx, by, bw, bh, bh / 2);
+  ctx.fill();
+  textAt(text, f, bx + bw / 2, by + bh / 2 + 0.5, COL.paperTop, 600, "center", SANS);
 }
 
 // ---------- effects ----------
@@ -986,7 +1037,7 @@ function updateFX(dt) {
 function drawFX() {
   for (const e of fx) {
     const k = e.t / e.life;
-    fill([0.086, 0.075, 0.063, 0.7 * (1 - k)]);
+    fill([COL.ink[0], COL.ink[1], COL.ink[2], 0.7 * (1 - k)]);
     ctx.lineWidth = Math.max(1, e.s * 0.06 * (1 - k));
     ctx.strokeStyle = ctx.fillStyle;
     ctx.beginPath();
@@ -1357,11 +1408,18 @@ document.addEventListener("visibilitychange", () => {
   if (net.status === "playing" || net.status === "waiting" || net.status === "reconnecting") pollNet();
 });
 
+// Phones change the visible height as their address bars slide in and out;
+// follow the visual viewport so the board never sits under the toolbar.
+if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 120));
+
 const params = new URLSearchParams(window.location.search);
 const roomCode = String(params.get("code") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
 const roomSeat = params.get("as") === "w" || params.get("as") === "b" ? params.get("as") : null;
+
+// Online mode and the Mate 1 board must be set before the first layout so the
+// board leaves room for the online strip (net.active is read by layout()).
 if (roomCode.length === 4) startOnline(roomCode, roomSeat);
-// The testing board lives at the bottom of the home page; it links here.
 else if (params.get("mate") === "1") mate1();
 
 resize();
