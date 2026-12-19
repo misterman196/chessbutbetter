@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f5f1e6">
 <meta name="description" content="Chess but better — normal chess with a few disagreements. Captures pay out tokens, promotion is a wheel, and any piece can be cashed out for pawns.">
 <title>Chess but better</title>
@@ -12,26 +12,27 @@
 <body>
 
 <header class="site-header">
-  <a class="brand" href="./">Chess <em>but better</em></a>
+  <a class="brand" href="index.html">Chess <em>but better</em></a>
   <nav class="site-nav" aria-label="Main">
-    <a class="nav-link" href="#online">Play online</a>
-    <a class="nav-link nav-how" href="#rules">How it works</a>
+    <a class="nav-link" href="online.html">Play online</a>
+    <a class="nav-link nav-how" href="rules.html">How it works</a>
+    <a class="nav-link nav-board" href="testing.html">Testing board</a>
     <a class="nav-play" href="game.html">Play</a>
   </nav>
 </header>
 
-<main>
+<main class="home-main">
 
   <section class="hero">
     <div class="hero-copy">
-      <h1>Chess,<br><em>but better.</em></h1>
+      <h1>Chess, <br><em>but better.</em></h1>
       <p class="lede">
         Eight by eight, six kinds of pieces, the usual laws of motion. Then someone makes a
         capture, and the board starts keeping receipts.
       </p>
       <div class="hero-actions">
         <a class="button button-primary" href="game.html">Play the board</a>
-        <a class="button" href="#online">Play with a friend</a>
+        <a class="button" href="online.html">Play with a friend</a>
       </div>
       <p class="note">No account, no install, no engine. Two players on one screen — or one code across two.</p>
     </div>
@@ -51,157 +52,17 @@
     </figure>
   </section>
 
-  <section class="section online" id="online">
-    <div class="section-intro">
-      <h2>Play with a friend</h2>
-      <p>
-        Start a game and you get a four-letter code. Send it over, your friend types it in, and
-        you both land on the board — one as White, one as Black.
-      </p>
-    </div>
-
-    <div class="lobby">
-      <div class="lobby-col">
-        <h3>Start a game</h3>
-        <p class="help">You'll play White. The board opens for both of you as soon as your friend joins.</p>
-        <button class="button button-primary" id="createBtn" type="button">Create a game</button>
-        <div class="code-panel" id="codeBox" hidden>
-          <p class="field-label">Game code</p>
-          <p class="code" id="codeText" aria-live="polite">····</p>
-          <div class="code-row">
-            <button class="button button-small" id="copyBtn" type="button">Copy code</button>
-            <span class="code-status" id="createStatus">Waiting for your opponent…</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="lobby-col">
-        <h3>Join a game</h3>
-        <p class="help">Got a code? Enter it below and you'll play Black.</p>
-        <form class="join-form" id="joinForm" novalidate>
-          <label class="field-label" for="codeInput">Game code</label>
-          <div class="join-row">
-            <input class="code-input" id="codeInput" name="code" type="text" inputmode="latin"
-              autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="4"
-              placeholder="ABCD" aria-describedby="onlineMsg">
-            <button class="button button-primary" id="joinBtn" type="submit" disabled>Join</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <p class="form-msg" id="onlineMsg" role="status" aria-live="polite"></p>
-    <p class="fineprint">
-      Codes use letters only, no I or O. Online games stay open for 24 hours, and a seat can be
-      reclaimed if someone drops out for good.
-    </p>
-  </section>
-
-  <section class="section rules" id="rules">
-    <div class="section-intro">
-      <h2>Three small changes</h2>
-      <p>Everything else is ordinary chess. These are the disagreements.</p>
-    </div>
-
-    <div class="rules-grid">
-      <article class="rule">
-        <h3>Captures pay out</h3>
-        <p>
-          Take a piece and a token drops into your tray. There are eight in the bag and five
-          slots to hold them.
-        </p>
-        <p class="rule-detail">Mutiny, Detonation, Clone, Revenant, Warp, Morph, Defect and Bond.</p>
-        <p class="rule-note">For now the tray is a receipt. The pieces are still arguing about what the tokens should do.</p>
-      </article>
-
-      <article class="rule">
-        <h3>Promotion is a wheel</h3>
-        <p>
-          No picking. Push a pawn to the far rank and the wheel decides: usually a knight,
-          rarely a queen.
-        </p>
-        <dl class="odds">
-          <div><dt>Knight</dt><dd>41%</dd></div>
-          <div><dt>Bishop</dt><dd>29%</dd></div>
-          <div><dt>Rook</dt><dd>24%</dd></div>
-          <div><dt>Queen</dt><dd>6%</dd></div>
-        </dl>
-      </article>
-
-      <article class="rule">
-        <h3>Cash out</h3>
-        <p>
-          Any piece still standing can be sold back as pawns. Select it, press <kbd>C</kbd>,
-          and the empty squares around it fill up.
-        </p>
-        <dl class="odds">
-          <div><dt>Queen</dt><dd>9 pawns</dd></div>
-          <div><dt>Rook</dt><dd>5 pawns</dd></div>
-          <div><dt>Bishop</dt><dd>3 pawns</dd></div>
-          <div><dt>Knight</dt><dd>3 pawns</dd></div>
-        </dl>
-        <p class="rule-note">Pawns and kings have no cash value. The king would like a word.</p>
-      </article>
-    </div>
-  </section>
-
-  <section class="section controls" id="controls">
-    <div class="section-intro">
-      <h2>At the board</h2>
-      <p>Click or tap a piece, then a highlighted square. Dragging works too.</p>
-    </div>
-    <ul class="keys">
-      <li><kbd>N</kbd><span>New game</span></li>
-      <li><kbd>U</kbd><span>Undo the last move</span></li>
-      <li><kbd>C</kbd><span>Cash out the selected piece</span></li>
-      <li><kbd>Esc</kbd><span>Deselect</span></li>
-      <li><kbd>Mate 1</kbd><span>Load the mate-in-one testing board</span></li>
-      <li><kbd>Wordmark</kbd><span>Back to the home page</span></li>
-    </ul>
-  </section>
-
-  <section class="section testing" id="testing">
-    <div class="section-intro">
-      <h2>Testing board</h2>
-      <p>
-        A mate-in-one puzzle kept for checking the board. The black king on g8 is boxed in by
-        its own pawns; White's rook on a1 has the run of the a-file. The gold square is a8.
-      </p>
-    </div>
-
-    <div class="testing-row">
-      <a class="test-board" href="game.html?mate=1" aria-label="Open the mate-in-one testing board">
-        <div class="board-frame">
-          <div class="board" aria-hidden="true">
-            <span class="pc-hot" style="--f:0;--r:0"></span>
-            <img class="pc" src="assets/pieces/bking.png" alt="" style="--f:6;--r:0">
-            <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:5;--r:1">
-            <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:6;--r:1">
-            <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:7;--r:1">
-            <img class="pc" src="assets/pieces/wrook.png" alt="" style="--f:0;--r:7">
-            <img class="pc" src="assets/pieces/wking.png" alt="" style="--f:1;--r:7">
-          </div>
-        </div>
-      </a>
-
-      <div class="testing-copy">
-        <p class="puzzle-label">Mate in 1 · Ra8#</p>
-        <p>
-          Click the board to load this position straight onto a local game. On the board itself,
-          the same position is the <kbd>Mate 1</kbd> button in the top bar.
-        </p>
-        <a class="button button-primary" href="game.html?mate=1">Open the testing board</a>
-      </div>
-    </div>
-  </section>
-
 </main>
 
 <footer class="site-footer">
   <p>Chess but better — a browser port of the love2d game.</p>
-  <p><a href="game.html">Play the board</a></p>
+  <nav class="footer-nav" aria-label="Pages">
+    <a href="game.html">Play the board</a>
+    <a href="online.html">Play online</a>
+    <a href="rules.html">How it works</a>
+    <a href="testing.html">Testing board</a>
+  </nav>
 </footer>
 
-<script type="module" src="js/home.js"></script>
 </body>
 </html>

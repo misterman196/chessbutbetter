@@ -14,8 +14,9 @@ ES modules, so serve the folder — no build step.
 node serve.js
 ```
 
-Open http://localhost:8123 — `index.html` is the home page, the board lives at `game.html`
-(`http://localhost:8123/game.html`). Online play works through the same `POST /api/room` endpoint
+Open http://localhost:8123 — `index.html` is the landing page; the other pages are
+`online.html` (create / join), `rules.html` (rules and controls), `testing.html` (the testing
+board) and `game.html` (the board itself). Online play works through the same `POST /api/room` endpoint
 on this server (its rooms live in memory, and it prints your LAN address so a friend on the same
 network can open it too). It has no dependencies; on Vercel the same endpoint runs as the function
 `api/room.js` with rooms stored in Upstash Redis. Any static server can still serve the offline
@@ -23,8 +24,8 @@ game (`python -m http.server`), just not online play.
 
 ## Online
 
-- Home page → **Play online** → **Create a game**. You get a four-letter code (no I or O) and
-  play White. Nothing happens on the board until your opponent joins.
+- Landing page → **Play with a friend** (or the **Play online** tab) → **Create a game**. You get a
+  four-letter code (no I or O) and play White. Nothing happens on the board until your opponent joins.
 - Your friend opens the same site, types the code under **Join a game**, and plays Black.
   Both tabs move to the board by themselves.
 - Every move, promotion choice and cash-out is checked on the server with the same
@@ -47,15 +48,15 @@ game (`python -m http.server`), just not online play.
   44px touch targets and the turn / status sits on its own line underneath.
 - `N` new game, `U` undo, `C` cash out, `Esc` deselect.
 - Mate 1 in the top bar loads the testing board (a mate-in-one position: Ra8#). It is not
-  available in online games. The same board is shown at the bottom of the home page and links to
+  available in online games. The same board is shown on `testing.html` and links to
   `game.html?mate=1`.
 - Promotion: click the wheel or press Space/Enter/Esc to settle it.
 - Click the wordmark in the top-left to go back to the home page.
 
 ## Layout
 
-- `index.html`, `home.css`, `js/home.js` — home page: how it works, controls, and the online
-  create / join lobby
+- `index.html`, `online.html`, `rules.html`, `testing.html`, `home.css`, `js/home.js` — static
+  pages: landing hero, online create / join lobby, rules and controls, testing board
 - `game.html`, `style.css` — the board itself
 - `js/chess.js` — rules: legal moves, castling, en passant, promotion, status, cash-out
 - `js/chaos.js` — capture mutations, weights, guard rules

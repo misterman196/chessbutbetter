@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f1e6">
+<meta name="description" content="The three disagreements in Chess but better: captures pay out, promotion is a wheel, and any piece can be cashed out.">
+<title>How it works — Chess but better</title>
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+
+<header class="site-header">
+  <a class="brand" href="index.html">Chess <em>but better</em></a>
+  <nav class="site-nav" aria-label="Main">
+    <a class="nav-link" href="online.html">Play online</a>
+    <a class="nav-link nav-how" href="rules.html" aria-current="page">How it works</a>
+    <a class="nav-link nav-board" href="testing.html">Testing board</a>
+    <a class="nav-play" href="game.html">Play</a>
+  </nav>
+</header>
+
+<main class="subpage">
+
+  <section class="section page-section rules" id="rules">
+    <div class="section-intro">
+      <h1>Three small changes</h1>
+      <p>Everything else is ordinary chess. These are the disagreements.</p>
+    </div>
+
+    <div class="rules-grid">
+      <article class="rule">
+        <h2>Captures pay out</h2>
+        <p>
+          Take a piece and a token drops into your tray. There are eight in the bag and five
+          slots to hold them.
+        </p>
+        <p class="rule-detail">Mutiny, Detonation, Clone, Revenant, Warp, Morph, Defect and Bond.</p>
+        <p class="rule-note">For now the tray is a receipt. The pieces are still arguing about what the tokens should do.</p>
+      </article>
+
+      <article class="rule">
+        <h2>Promotion is a wheel</h2>
+        <p>
+          No picking. Push a pawn to the far rank and the wheel decides: usually a knight,
+          rarely a queen.
+        </p>
+        <dl class="odds">
+          <div><dt>Knight</dt><dd>41%</dd></div>
+          <div><dt>Bishop</dt><dd>29%</dd></div>
+          <div><dt>Rook</dt><dd>24%</dd></div>
+          <div><dt>Queen</dt><dd>6%</dd></div>
+        </dl>
+      </article>
+
+      <article class="rule">
+        <h2>Cash out</h2>
+        <p>
+          Any piece still standing can be sold back as pawns. Select it, press <kbd>C</kbd>,
+          and the empty squares around it fill up.
+        </p>
+        <dl class="odds">
+          <div><dt>Queen</dt><dd>9 pawns</dd></div>
+          <div><dt>Rook</dt><dd>5 pawns</dd></div>
+          <div><dt>Bishop</dt><dd>3 pawns</dd></div>
+          <div><dt>Knight</dt><dd>3 pawns</dd></div>
+        </dl>
+        <p class="rule-note">Pawns and kings have no cash value. The king would like a word.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section page-section controls" id="controls">
+    <div class="section-intro">
+      <h2>At the board</h2>
+      <p>Click or tap a piece, then a highlighted square. Dragging works too.</p>
+    </div>
+    <ul class="keys">
+      <li><kbd>N</kbd><span>New game</span></li>
+      <li><kbd>U</kbd><span>Undo the last move</span></li>
+      <li><kbd>C</kbd><span>Cash out the selected piece</span></li>
+      <li><kbd>Esc</kbd><span>Deselect</span></li>
+      <li><kbd>Mate 1</kbd><span>Load the mate-in-one testing board</span></li>
+      <li><kbd>Wordmark</kbd><span>Back to the home page</span></li>
+    </ul>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Chess but better — a browser port of the love2d game.</p>
+  <nav class="footer-nav" aria-label="Pages">
+    <a href="game.html">Play the board</a>
+    <a href="online.html">Play online</a>
+    <a href="rules.html" aria-current="page">How it works</a>
+    <a href="testing.html">Testing board</a>
+  </nav>
+</footer>
+
+</body>
+</html>

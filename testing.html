@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f1e6">
+<meta name="description" content="The mate-in-one testing board for Chess but better: White's rook on a1 plays Ra8#.">
+<title>Testing board — Chess but better</title>
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+
+<header class="site-header">
+  <a class="brand" href="index.html">Chess <em>but better</em></a>
+  <nav class="site-nav" aria-label="Main">
+    <a class="nav-link" href="online.html">Play online</a>
+    <a class="nav-link nav-how" href="rules.html">How it works</a>
+    <a class="nav-link nav-board" href="testing.html" aria-current="page">Testing board</a>
+    <a class="nav-play" href="game.html">Play</a>
+  </nav>
+</header>
+
+<main class="subpage">
+
+  <section class="section page-section testing" id="testing">
+    <div class="section-intro">
+      <h1>Testing board</h1>
+      <p>
+        A mate-in-one puzzle kept for checking the board. The black king on g8 is boxed in by
+        its own pawns; White's rook on a1 has the run of the a-file. The gold square is a8.
+      </p>
+    </div>
+
+    <div class="testing-row">
+      <a class="test-board" href="game.html?mate=1" aria-label="Open the mate-in-one testing board">
+        <div class="board-frame">
+          <div class="board" aria-hidden="true">
+            <span class="pc-hot" style="--f:0;--r:0"></span>
+            <img class="pc" src="assets/pieces/bking.png" alt="" style="--f:6;--r:0">
+            <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:5;--r:1">
+            <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:6;--r:1">
+            <img class="pc" src="assets/pieces/bpawn.png" alt="" style="--f:7;--r:1">
+            <img class="pc" src="assets/pieces/wrook.png" alt="" style="--f:0;--r:7">
+            <img class="pc" src="assets/pieces/wking.png" alt="" style="--f:1;--r:7">
+          </div>
+        </div>
+      </a>
+
+      <div class="testing-copy">
+        <p class="puzzle-label">Mate in 1 · Ra8#</p>
+        <p>
+          Click the board to load this position straight onto a local game. On the board itself,
+          the same position is the <kbd>Mate 1</kbd> button in the top bar.
+        </p>
+        <a class="button button-primary" href="game.html?mate=1">Open the testing board</a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Chess but better — a browser port of the love2d game.</p>
+  <nav class="footer-nav" aria-label="Pages">
+    <a href="game.html">Play the board</a>
+    <a href="online.html">Play online</a>
+    <a href="rules.html">How it works</a>
+    <a href="testing.html" aria-current="page">Testing board</a>
+  </nav>
+</footer>
+
+</body>
+</html>

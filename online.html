@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f1e6">
+<meta name="description" content="Start an online game of Chess but better and send a four-letter code to a friend.">
+<title>Play online — Chess but better</title>
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+
+<header class="site-header">
+  <a class="brand" href="index.html">Chess <em>but better</em></a>
+  <nav class="site-nav" aria-label="Main">
+    <a class="nav-link" href="online.html" aria-current="page">Play online</a>
+    <a class="nav-link nav-how" href="rules.html">How it works</a>
+    <a class="nav-link nav-board" href="testing.html">Testing board</a>
+    <a class="nav-play" href="game.html">Play</a>
+  </nav>
+</header>
+
+<main class="subpage">
+
+  <section class="section page-section online" id="online">
+    <div class="section-intro">
+      <h1>Play with a friend</h1>
+      <p>
+        Start a game and you get a four-letter code. Send it over, your friend types it in, and
+        you both land on the board — one as White, one as Black.
+      </p>
+    </div>
+
+    <div class="lobby">
+      <div class="lobby-col">
+        <h2>Start a game</h2>
+        <p class="help">You'll play White. The board opens for both of you as soon as your friend joins.</p>
+        <button class="button button-primary" id="createBtn" type="button">Create a game</button>
+        <div class="code-panel" id="codeBox" hidden>
+          <p class="field-label">Game code</p>
+          <p class="code" id="codeText" aria-live="polite">····</p>
+          <div class="code-row">
+            <button class="button button-secondary" id="copyBtn" type="button">Copy code</button>
+            <span class="code-status" id="createStatus">Waiting for your opponent…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="lobby-col">
+        <h2>Join a game</h2>
+        <p class="help">Got a code? Enter it below and you'll play Black.</p>
+        <form class="join-form" id="joinForm" novalidate>
+          <label class="field-label" for="codeInput">Game code</label>
+          <div class="join-row">
+            <input class="code-input" id="codeInput" name="code" type="text" inputmode="latin"
+              autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="4"
+              placeholder="ABCD" aria-describedby="onlineMsg">
+            <button class="button button-primary" id="joinBtn" type="submit" disabled>Join</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <p class="form-msg" id="onlineMsg" role="status" aria-live="polite"></p>
+    <p class="fineprint">
+      Codes use letters only, no I or O. Online games stay open for 24 hours, and a seat can be
+      reclaimed if someone drops out for good.
+    </p>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Chess but better — a browser port of the love2d game.</p>
+  <nav class="footer-nav" aria-label="Pages">
+    <a href="game.html">Play the board</a>
+    <a href="online.html" aria-current="page">Play online</a>
+    <a href="rules.html">How it works</a>
+    <a href="testing.html">Testing board</a>
+  </nav>
+</footer>
+
+<script type="module" src="js/home.js"></script>
+</body>
+</html>
